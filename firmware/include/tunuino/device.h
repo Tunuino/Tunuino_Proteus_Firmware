@@ -16,7 +16,7 @@
 /* Serial protocol discovery version. 001 supports the CRC-wrapped envelope.
  * Independent of the application firmware version and INI revision. */
 #define TUNUINO_IO_TS_SERIAL_VERSION "001"
-#define TUNUINO_IO_CAPABILITIES UINT32_C(2097151)
+#define TUNUINO_IO_CAPABILITIES UINT32_C(4194303)
 #define TUNUINO_IO_OUTPUT_SIZE 100u
 /* Native read-only TUNUINO:E response: status, format, valid, reasons,
  * VE centi-percent, ignition centi-degrees (signed), RPM milli, MAP milli,
@@ -49,6 +49,7 @@
 #define TUNUINO_CONFIG_INPUT_FILTER UINT32_C(8192)
 #define TUNUINO_CONFIG_VTEC UINT32_C(16384)
 #define TUNUINO_CONFIG_VVT UINT32_C(32768)
+#define TUNUINO_CONFIG_ETB UINT32_C(65536)
 #define TUNUINO_ENGINE_POLICY_OFFSET 102u
 #define TUNUINO_ENGINE_PROFILE_OFFSET 128u
 #define TUNUINO_IO_CONFIG_SIZE 256u
@@ -67,7 +68,9 @@
 #define TUNUINO_IO_VVT2_CONTROL_OFFSET 3648u
 #define TUNUINO_IO_VVT2_TARGET_OFFSET 3904u
 #define TUNUINO_IO_VVT2_TARGET2_OFFSET 4480u
-#define TUNUINO_IO_SETTINGS_SIZE 5056u
+#define TUNUINO_IO_V10_SIZE 5056u
+#define TUNUINO_IO_ETB_OFFSET 5056u
+#define TUNUINO_IO_SETTINGS_SIZE 5312u
 #define TUNUINO_IO_MAP_DIM 16u
 #define TUNUINO_IO_SCHEMA 2u
 #define TUNUINO_IO_CHANNELS 16u
@@ -82,6 +85,8 @@ typedef struct tunuino_device {
     tunuino_map scratch;
     tunuino_live_sample live;
     uint16_t raw[TUNUINO_IO_CHANNELS], tooth;
+    uint16_t etb_raw[11];
+    uint32_t etb_adc_stamp;
     uint32_t generation, trigger_errors;
     uint32_t pressure_generation, pressure_milli_kpa[2];
     uint8_t pressure_valid_mask;
@@ -90,7 +95,7 @@ typedef struct tunuino_device {
     tunuino_vss_reading cam2;uint32_t cam2_generation;
     tunuino_vss_reading cam1_pulses;uint32_t cam1_pulse_generation;
     tunuino_cam_reading cam2_phase;
-    bool adc_valid, trigger_valid, dirty, persisted;
+    bool adc_valid, trigger_valid, dirty, persisted, etb_adc_fresh;
     tunuino_device_save save;
     tunuino_device_clock clock;
     void *user;

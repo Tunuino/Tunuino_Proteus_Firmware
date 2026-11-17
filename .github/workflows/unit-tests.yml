@@ -188,3 +188,14 @@ jobs:
             -Ifirmware/include unit_tests/test_dual_cam.c firmware/src/*.c \
             -lm -o build/tests/test_dual_cam
           ./build/tests/test_dual_cam
+      - name: Compile and execute redundant dual ETB and PID autotune tests
+        shell: bash
+        env:
+          CC: ${{ matrix.compiler }}
+        run: |
+          set -euo pipefail
+          "$CC" -std=c11 -O1 -g -Wall -Wextra -Werror \
+            -fsanitize=address,undefined -fno-omit-frame-pointer \
+            -Ifirmware/include unit_tests/test_etb.c firmware/src/*.c \
+            -lm -o build/tests/test_etb
+          ./build/tests/test_etb

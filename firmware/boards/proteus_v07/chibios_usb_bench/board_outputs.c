@@ -7,6 +7,7 @@
 #include "hal.h"
 #include "board_io.h"
 #include "board_outputs.h"
+#include "board_etb.h"
 #include "tunuino/engine_control.h"
 #include "tunuino/aux_control.h"
 #include "tunuino/vtec.h"
@@ -57,12 +58,13 @@ static uint32_t u32(const uint8_t *p){return (uint32_t)tunuino_device_u16(p)<<16
 static void put16(uint8_t *p,uint16_t v){p[0]=(uint8_t)(v>>8);p[1]=(uint8_t)v;}
 static bool arm(uint32_t now,uint32_t generation){
     bool okay=tunuino_engine_control_arm(&engine,now,generation);
-    if(okay){memset(&second_state,0,sizeof(second_state));second_state.reason=second_config.enabled?TUNUINO_VVT_STOPPED:TUNUINO_VVT_DISABLED;memset(&vvt_state,0,sizeof(vvt_state));vvt_state.reason=vvt_config.enabled?TUNUINO_VVT_STOPPED:TUNUINO_VVT_DISABLED;tunuino_aux_reset(&auxiliary);memset(&vtec_state,0,sizeof(vtec_state));vtec_state.reason=vtec_config.enabled?TUNUINO_VTEC_STOPPED:TUNUINO_VTEC_DISABLED;}
+    if(okay){board_etb_arm();memset(&second_state,0,sizeof(second_state));second_state.reason=second_config.enabled?TUNUINO_VVT_STOPPED:TUNUINO_VVT_DISABLED;memset(&vvt_state,0,sizeof(vvt_state));vvt_state.reason=vvt_config.enabled?TUNUINO_VVT_STOPPED:TUNUINO_VVT_DISABLED;tunuino_aux_reset(&auxiliary);memset(&vtec_state,0,sizeof(vtec_state));vtec_state.reason=vtec_config.enabled?TUNUINO_VTEC_STOPPED:TUNUINO_VTEC_DISABLED;}
     return okay;
 }
 static bool command(void *user,const uint8_t *q,size_t length,uint8_t *out,size_t capacity,size_t *written){
     tunuino_device *d=user;bool okay=false;
     if(loaded_generation!=d->generation)board_outputs_restore(d,false);
+    if(length>=2&&q[0]>=12&&q[0]<=15)return board_etb_command(d,q,length,out,capacity,written);
     if(length==1&&(q[0]==10||q[0]==11)&&capacity>=40){
         const tunuino_vvt_config *config=q[0]==11?&second_config:&vvt_config;
         const tunuino_vvt_state *state=q[0]==11?&second_state:&vvt_state;
@@ -96,6 +98,7 @@ static bool command(void *user,const uint8_t *q,size_t length,uint8_t *out,size_
     }
     if(length==1&&q[0]==8&&capacity>=40){
         uint16_t tps=0;bool valid=tunuino_aux_tps(&auxiliary.config,d->adc_valid,d->raw,&tps);
+        if(board_etb_enabled())valid=board_etb_primary_tps(d,&tps);
         tunuino_feature_inputs in;tunuino_features_sample(&engine.features,d->adc_valid,d->raw,valid,tps,
             (d->live.valid_mask&TUNUINO_LIVE_LAMBDA_VALID)!=0,d->live.lambda_million,&in);
         const tunuino_feature_state *f=&engine.feature_state;
@@ -109,6 +112,7 @@ static bool command(void *user,const uint8_t *q,size_t length,uint8_t *out,size_
     }
     if(length==1&&q[0]==7&&capacity>=32){
         uint16_t tps=0;bool valid=tunuino_aux_tps(&auxiliary.config,d->adc_valid,d->raw,&tps);
+        if(board_etb_enabled())valid=board_etb_primary_tps(d,&tps);
         memset(out,0,32);out[1]=1;out[2]=auxiliary.config.idle_mode;out[3]=auxiliary.config.boost_mode;
         out[4]=valid;out[5]=d->active[TUNUINO_IO_AUX_OFFSET]!=0;
         put16(out+6,valid?tps:0);put16(out+8,auxiliary.idle_duty);put16(out+10,auxiliary.boost_duty);
@@ -143,7 +147,7 @@ static bool command(void *user,const uint8_t *q,size_t length,uint8_t *out,size_
         &&persisted_profile&&!d->dirty&&d->persisted&&d->active[2]){
         chSysLock();last_host_seen=TIM2->CNT;okay=arm(TIM2->CNT,d->generation);timer_schedule();chSysUnlock();
     }else if(length==1&&q[0]==3){board_outputs_stop();okay=true;
-    }else if(length==8&&q[0]==4&&memcmp(q+4,"TEST",4)==0&&timer_ready
+    }else if(length==8&&q[0]==4&&memcmp(q+4,"TEST",4)==0&&timer_ready&&board_etb_idle()
         &&!d->trigger_valid&&!(d->live.valid_mask&TUNUINO_LIVE_RPM_VALID)){
         chSysLock();
         if(!engine.outputs.armed){
@@ -153,7 +157,7 @@ static bool command(void *user,const uint8_t *q,size_t length,uint8_t *out,size_
             timer_schedule();
         }
         chSysUnlock();
-    }else if(length==8&&q[0]==5&&memcmp(q+4,"AUX!",4)==0&&timer_ready
+    }else if(length==8&&q[0]==5&&memcmp(q+4,"AUX!",4)==0&&timer_ready&&board_etb_idle()
         &&!d->trigger_valid&&!(d->live.valid_mask&TUNUINO_LIVE_RPM_VALID)){
         chSysLock();
         unsigned selected=(unsigned)q[1]+1u;
@@ -174,6 +178,7 @@ void board_outputs_start(tunuino_device *d){
     (void)RCC->AHB1ENR;
     /* Write inactive latches before changing pin mode: no startup pulse. */
     for(unsigned i=0;i<28;++i){palClearPad(pins[i].port,pins[i].pad);palSetPadMode(pins[i].port,pins[i].pad,PAL_MODE_OUTPUT_PUSHPULL);}
+    board_etb_start();
     tunuino_engine_control_init(&engine,write_pin,NULL);
     memset(&auxiliary,0,sizeof(auxiliary));
     memset(&second_config,0,sizeof(second_config));memset(&second_state,0,sizeof(second_state));second_state.reason=TUNUINO_VVT_DISABLED;
@@ -187,6 +192,7 @@ void board_outputs_start(tunuino_device *d){
 }
 void board_outputs_restore(tunuino_device *d,bool boot){
     board_outputs_stop();loaded_generation=d->generation;
+    chSysLock();board_etb_restore(d);chSysUnlock();
     memset(&auxiliary,0,sizeof(auxiliary));
     memset(&second_config,0,sizeof(second_config));memset(&second_state,0,sizeof(second_state));second_state.reason=TUNUINO_VVT_DISABLED;
     memset(&vvt_config,0,sizeof(vvt_config));memset(&vvt_state,0,sizeof(vvt_state));vvt_state.reason=TUNUINO_VVT_DISABLED;
@@ -221,18 +227,19 @@ void board_outputs_restore(tunuino_device *d,bool boot){
 bool board_outputs_autonomous(void){return autonomous;}
 void board_outputs_stop(void){
     boot_pending=false;
-    chSysLock();tunuino_engine_control_stop(&engine,0);timer_schedule();chSysUnlock();
+    chSysLock();board_etb_stop();tunuino_engine_control_stop(&engine,0);timer_schedule();chSysUnlock();
     memset(&second_state,0,sizeof(second_state));second_state.reason=second_config.enabled?TUNUINO_VVT_DISARMED:TUNUINO_VVT_DISABLED;
     memset(&vvt_state,0,sizeof(vvt_state));vvt_state.reason=vvt_config.enabled?TUNUINO_VVT_DISARMED:TUNUINO_VVT_DISABLED;
     tunuino_aux_reset(&auxiliary);memset(&vtec_state,0,sizeof(vtec_state));vtec_state.reason=vtec_config.enabled?TUNUINO_VTEC_DISARMED:TUNUINO_VTEC_DISABLED;
 }
-bool board_outputs_idle(void){bool idle;chSysLock();idle=!engine.outputs.armed;chSysUnlock();return idle;}
+bool board_outputs_idle(void){bool idle;chSysLock();idle=!engine.outputs.armed&&board_etb_idle();chSysUnlock();return idle;}
 void board_outputs_update(tunuino_device *d,const tunuino_position_reading *position,uint32_t edge,uint32_t now){
     if(loaded_generation!=d->generation)board_outputs_restore(d,false);
     uint16_t ve=0;int16_t advance=0;
     bool valid=!d->dirty&&d->adc_valid&&d->trigger_valid;
     if(valid)valid=tunuino_device_engine_values(d,&ve,&advance);
     uint16_t tps=0;bool tps_valid=tunuino_aux_tps(&auxiliary.config,d->adc_valid,d->raw,&tps);
+    if(board_etb_enabled())tps_valid=board_etb_primary_tps(d,&tps);
     tunuino_features_sample(&engine.features,d->adc_valid,d->raw,tps_valid,tps,
         (d->live.valid_mask&TUNUINO_LIVE_LAMBDA_VALID)!=0,d->live.lambda_million,&engine.feature_inputs);
     chSysLock();
@@ -291,6 +298,7 @@ void board_outputs_update(tunuino_device *d,const tunuino_position_reading *posi
     if(second_config.enabled&&engine.outputs.armed&&(engine.mode==1||engine.mode==2)
         &&!tunuino_outputs_pwm(&engine.outputs,second_config.channel-1,now,second_config.hz,tunuino_vvt_pwm_duty(&second_config,&second_state)))
         tunuino_engine_control_stop(&engine,TUNUINO_OUTPUT_CALIBRATION);
+    if(!board_etb_update(d,now,engine.outputs.armed!=0,engine.mode==2))tunuino_engine_control_stop(&engine,TUNUINO_OUTPUT_PROTECTION);
     timer_schedule();chSysUnlock();
 }
 

@@ -263,6 +263,8 @@ void board_io_update(tunuino_device *d){
     chSysLock();const tunuino_vss_capture vss_snapshot=vss_capture,cam2_snapshot=cam2_capture;const uint64_t vss_now=board_io_time_us();chSysUnlock();
     d->vss=tunuino_vss_sample(&vss_tracker,&vss_snapshot,d->active+TUNUINO_VSS_OFFSET,vss_now);d->vss_generation=d->generation;
     d->cam2=tunuino_cam2_sample(&cam2_tracker,&cam2_snapshot,d->active+TUNUINO_CAM2_OFFSET,vss_now);d->cam2_generation=d->generation;
+    d->etb_adc_stamp=last_adc_good;
+    d->etb_adc_fresh=d->adc_valid&&adc_good&&(uint32_t)(ms-last_adc_good)<10u;
     board_outputs_update(d,&position,(uint32_t)crank_edge,TIM2->CNT);
     tunuino_service_sample(&service,d,now/1000,board_outputs_fault());
     /* Background erase/program must not block an enumerated USB transaction.
