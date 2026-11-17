@@ -7,6 +7,7 @@
 typedef struct {
     tunuino_capture_event ring[TUNUINO_SCOPE_CAPACITY],frozen[TUNUINO_SCOPE_CAPACITY];
     unsigned next,count,frozen_count;
+    uint8_t format;
     uint32_t token,generation;
     bool valid;
 } tunuino_trigger_scope;

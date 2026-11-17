@@ -11,6 +11,7 @@
 #include "tunuino/aux_control.h"
 #include "tunuino/vtec.h"
 #include "tunuino/vvt.h"
+#include "tunuino/vvt2.h"
 #include "tunuino/vvt_target.h"
 #include <string.h>
 typedef struct {ioportid_t port;unsigned pad;} pin;
@@ -27,6 +28,9 @@ static tunuino_vtec_state vtec_state;
 static tunuino_vvt_config vvt_config;
 static tunuino_vvt_state vvt_state;
 static bool vvt_target_valid;
+static tunuino_vvt_config second_config;
+static tunuino_vvt_state second_state;
+static bool second_target_valid;
 static bool timer_ready;
 static uint32_t last_host_seen;
 static bool autonomous,persisted_profile,boot_pending;
@@ -53,28 +57,32 @@ static uint32_t u32(const uint8_t *p){return (uint32_t)tunuino_device_u16(p)<<16
 static void put16(uint8_t *p,uint16_t v){p[0]=(uint8_t)(v>>8);p[1]=(uint8_t)v;}
 static bool arm(uint32_t now,uint32_t generation){
     bool okay=tunuino_engine_control_arm(&engine,now,generation);
-    if(okay){memset(&vvt_state,0,sizeof(vvt_state));vvt_state.reason=vvt_config.enabled?TUNUINO_VVT_STOPPED:TUNUINO_VVT_DISABLED;tunuino_aux_reset(&auxiliary);memset(&vtec_state,0,sizeof(vtec_state));vtec_state.reason=vtec_config.enabled?TUNUINO_VTEC_STOPPED:TUNUINO_VTEC_DISABLED;}
+    if(okay){memset(&second_state,0,sizeof(second_state));second_state.reason=second_config.enabled?TUNUINO_VVT_STOPPED:TUNUINO_VVT_DISABLED;memset(&vvt_state,0,sizeof(vvt_state));vvt_state.reason=vvt_config.enabled?TUNUINO_VVT_STOPPED:TUNUINO_VVT_DISABLED;tunuino_aux_reset(&auxiliary);memset(&vtec_state,0,sizeof(vtec_state));vtec_state.reason=vtec_config.enabled?TUNUINO_VTEC_STOPPED:TUNUINO_VTEC_DISABLED;}
     return okay;
 }
 static bool command(void *user,const uint8_t *q,size_t length,uint8_t *out,size_t capacity,size_t *written){
     tunuino_device *d=user;bool okay=false;
     if(loaded_generation!=d->generation)board_outputs_restore(d,false);
-    if(length==1&&q[0]==10&&capacity>=40){
-        memset(out,0,40);out[1]=vvt_config.table_mode?2:1;out[2]=vvt_config.enabled;out[3]=vvt_state.active;
-        out[4]=vvt_state.reason;out[5]=vvt_state.latched;out[6]=vvt_config.channel;
+    if(length==1&&(q[0]==10||q[0]==11)&&capacity>=40){
+        const tunuino_vvt_config *config=q[0]==11?&second_config:&vvt_config;
+        const tunuino_vvt_state *state=q[0]==11?&second_state:&vvt_state;
+        const tunuino_cam_reading *cam=q[0]==11?&d->cam2_phase:&d->cam;
+        const size_t control=q[0]==11?TUNUINO_IO_VVT2_CONTROL_OFFSET:TUNUINO_IO_VTEC_OFFSET;
+        memset(out,0,40);out[1]=config->table_mode?2:1;out[2]=config->enabled;out[3]=state->active;
+        out[4]=state->reason;out[5]=state->latched;out[6]=config->channel;
         out[7]=(uint8_t)(!d->dirty&&loaded_generation==d->generation);
-        put32(out+8,d->generation);put16(out+12,(uint16_t)vvt_config.target);
-        bool feedback=d->active[TUNUINO_IO_VTEC_OFFSET]==2&&d->active[TUNUINO_IO_VTEC_OFFSET+64]>=1
-            &&!d->dirty&&(d->position_flags&7)==7&&d->position_time_us>=d->cam.time_us
-            &&d->position_time_us-d->cam.time_us<=(uint64_t)vvt_config.max_age_ms*1000u;
-        int32_t measured=(int32_t)vvt_config.reference-(int32_t)d->cam.angle_centi;
+        put32(out+8,d->generation);put16(out+12,(uint16_t)config->target);
+        bool feedback=d->active[control]==2&&d->active[control+64]>=1
+            &&!d->dirty&&(d->position_flags&3)==3&&cam->valid&&d->position_time_us>=cam->time_us
+            &&d->position_time_us-cam->time_us<=(uint64_t)config->max_age_ms*1000u;
+        int32_t measured=(int32_t)config->reference-(int32_t)cam->angle_centi;
         if(measured>36000)measured-=72000;
         if(measured< -36000)measured+=72000;
         feedback=feedback&&measured>=INT16_MIN&&measured<=INT16_MAX;
         if(feedback)put16(out+14,(uint16_t)(int16_t)measured);
-        put16(out+16,vvt_state.duty);out[18]=feedback;out[19]=vvt_config.table_mode?(vvt_config.target_invalid?2:1):0;
-        put32(out+20,vvt_state.elapsed/1000u);put32(out+24,vvt_state.tracking/1000u);
-        if((d->position_flags&7)==7&&d->position_time_us>=d->cam.time_us){uint64_t age=d->position_time_us-d->cam.time_us;put32(out+28,age>UINT32_MAX?UINT32_MAX:(uint32_t)age);}
+        put16(out+16,state->duty);out[18]=feedback;out[19]=config->table_mode?(config->target_invalid?2:1):0;
+        put32(out+20,state->elapsed/1000u);put32(out+24,state->tracking/1000u);
+        if((d->position_flags&3)==3&&cam->valid&&d->position_time_us>=cam->time_us){uint64_t age=d->position_time_us-cam->time_us;put32(out+28,age>UINT32_MAX?UINT32_MAX:(uint32_t)age);}
         put32(out+32,d->pressure_milli_kpa[1]);out[36]=(d->pressure_valid_mask&2)?1:0;
         *written=40;return true;
     }
@@ -121,7 +129,7 @@ static bool command(void *user,const uint8_t *q,size_t length,uint8_t *out,size_
         put32(out+16,engine.generation);put32(out+20,engine.last_injection_us);
         chSysUnlock();*written=24;return true;
     }
-    if(length==129&&q[0]==1&&!d->dirty&&!auxiliary.config.idle_mode&&!auxiliary.config.boost_mode&&!engine.features.flags&&!vtec_config.enabled&&!vvt_config.enabled){
+    if(length==129&&q[0]==1&&!d->dirty&&!auxiliary.config.idle_mode&&!auxiliary.config.boost_mode&&!engine.features.flags&&!vtec_config.enabled&&!vvt_config.enabled&&!second_config.enabled){
         chSysLock();okay=tunuino_engine_control_configure(&engine,q+1,d->active[3],d->active[4],d->generation);chSysUnlock();
         if(okay){
             (void)tunuino_fuel_corrections_decode(d->active+103,&engine.fueling);
@@ -168,6 +176,7 @@ void board_outputs_start(tunuino_device *d){
     for(unsigned i=0;i<28;++i){palClearPad(pins[i].port,pins[i].pad);palSetPadMode(pins[i].port,pins[i].pad,PAL_MODE_OUTPUT_PUSHPULL);}
     tunuino_engine_control_init(&engine,write_pin,NULL);
     memset(&auxiliary,0,sizeof(auxiliary));
+    memset(&second_config,0,sizeof(second_config));memset(&second_state,0,sizeof(second_state));second_state.reason=TUNUINO_VVT_DISABLED;
     memset(&vvt_config,0,sizeof(vvt_config));memset(&vvt_state,0,sizeof(vvt_state));vvt_state.reason=TUNUINO_VVT_DISABLED;
     memset(&vtec_config,0,sizeof(vtec_config));memset(&vtec_state,0,sizeof(vtec_state));vtec_state.reason=TUNUINO_VTEC_DISABLED;
     memset(&engine.features,0,sizeof(engine.features));memset(&engine.feature_inputs,0,sizeof(engine.feature_inputs));
@@ -179,6 +188,7 @@ void board_outputs_start(tunuino_device *d){
 void board_outputs_restore(tunuino_device *d,bool boot){
     board_outputs_stop();loaded_generation=d->generation;
     memset(&auxiliary,0,sizeof(auxiliary));
+    memset(&second_config,0,sizeof(second_config));memset(&second_state,0,sizeof(second_state));second_state.reason=TUNUINO_VVT_DISABLED;
     memset(&vvt_config,0,sizeof(vvt_config));memset(&vvt_state,0,sizeof(vvt_state));vvt_state.reason=TUNUINO_VVT_DISABLED;
     memset(&vtec_config,0,sizeof(vtec_config));memset(&vtec_state,0,sizeof(vtec_state));vtec_state.reason=TUNUINO_VTEC_DISABLED;
     memset(&engine.features,0,sizeof(engine.features));memset(&engine.feature_inputs,0,sizeof(engine.feature_inputs));
@@ -188,6 +198,10 @@ void board_outputs_restore(tunuino_device *d,bool boot){
     (void)tunuino_vtec_decode(d->active+TUNUINO_IO_VTEC_OFFSET,&vtec_config);
     (void)tunuino_vvt_decode(d->active+TUNUINO_IO_VTEC_OFFSET,&vvt_config);
     vvt_target_valid=tunuino_vvt_target_limits(d->active+(vvt_config.table_mode==2?TUNUINO_IO_VVT_TARGET2_OFFSET:TUNUINO_IO_VVT_TARGET_OFFSET),vvt_config.minimum,vvt_config.maximum);
+    (void)tunuino_vvt2_decode(d->active+TUNUINO_IO_VVT2_CONTROL_OFFSET,&second_config);
+    second_target_valid=tunuino_vvt_target_limits(d->active+(second_config.table_mode==2?TUNUINO_IO_VVT2_TARGET2_OFFSET:TUNUINO_IO_VVT2_TARGET_OFFSET),second_config.minimum,second_config.maximum);
+    second_config.target_invalid=second_config.table_mode;
+    second_state.reason=second_config.enabled?TUNUINO_VVT_DISARMED:TUNUINO_VVT_DISABLED;
     vvt_config.target_invalid=vvt_config.table_mode;
     vvt_state.reason=vvt_config.enabled?TUNUINO_VVT_DISARMED:TUNUINO_VVT_DISABLED;
     vtec_state.reason=vtec_config.enabled?TUNUINO_VTEC_DISARMED:TUNUINO_VTEC_DISABLED;
@@ -208,6 +222,7 @@ bool board_outputs_autonomous(void){return autonomous;}
 void board_outputs_stop(void){
     boot_pending=false;
     chSysLock();tunuino_engine_control_stop(&engine,0);timer_schedule();chSysUnlock();
+    memset(&second_state,0,sizeof(second_state));second_state.reason=second_config.enabled?TUNUINO_VVT_DISARMED:TUNUINO_VVT_DISABLED;
     memset(&vvt_state,0,sizeof(vvt_state));vvt_state.reason=vvt_config.enabled?TUNUINO_VVT_DISARMED:TUNUINO_VVT_DISABLED;
     tunuino_aux_reset(&auxiliary);memset(&vtec_state,0,sizeof(vtec_state));vtec_state.reason=vtec_config.enabled?TUNUINO_VTEC_DISARMED:TUNUINO_VTEC_DISABLED;
 }
@@ -265,6 +280,16 @@ void board_outputs_update(tunuino_device *d,const tunuino_position_reading *posi
         !d->dirty&&(d->position_flags&7)==7,d->position_time_us,d->cam.time_us,d->cam.angle_centi);
     if(vvt_config.enabled&&engine.outputs.armed&&(engine.mode==1||engine.mode==2)
         &&!tunuino_outputs_pwm(&engine.outputs,vvt_config.channel-1,now,vvt_config.hz,tunuino_vvt_pwm_duty(&vvt_config,&vvt_state)))
+        tunuino_engine_control_stop(&engine,TUNUINO_OUTPUT_CALIBRATION);
+    tunuino_vvt_resolve_target(&second_config,d->active+(second_config.table_mode==2?TUNUINO_IO_VVT2_TARGET2_OFFSET:TUNUINO_IO_VVT2_TARGET_OFFSET),second_target_valid,
+        !d->dirty&&(d->live.valid_mask&TUNUINO_LIVE_MAP_VALID),d->live.rpm_milli,d->live.map_milli_kpa);
+    tunuino_vvt_update(&second_config,&second_state,now,engine.outputs.armed!=0,
+        engine.mode==2&&!d->dirty&&d->trigger_valid,d->live.rpm_milli,
+        (d->live.valid_mask&TUNUINO_LIVE_COOLANT_VALID)!=0,d->live.coolant_milli_c,
+        !d->dirty&&d->pressure_generation==d->generation&&(d->pressure_valid_mask&2),d->pressure_milli_kpa[1],
+        !d->dirty&&(d->position_flags&3)==3&&d->cam2_phase.valid,d->position_time_us,d->cam2_phase.time_us,d->cam2_phase.angle_centi);
+    if(second_config.enabled&&engine.outputs.armed&&(engine.mode==1||engine.mode==2)
+        &&!tunuino_outputs_pwm(&engine.outputs,second_config.channel-1,now,second_config.hz,tunuino_vvt_pwm_duty(&second_config,&second_state)))
         tunuino_engine_control_stop(&engine,TUNUINO_OUTPUT_CALIBRATION);
     timer_schedule();chSysUnlock();
 }

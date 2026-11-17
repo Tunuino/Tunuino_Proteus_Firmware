@@ -19,8 +19,9 @@ static tunuino_position_status update(tunuino_position *p, uint64_t now,
     }
     if (!p->crank_valid) {
         p->crank_valid = 1; clear_cam(p); p->state = TUNUINO_POSITION_CRANK_ONLY;
-    } else if (crank_edge && crank->tooth_index == 0 && p->cam_candidate) {
-        ++p->revolutions_since_cam;
+    } else if (crank_edge && crank->tooth_index == 0) {
+        ++p->revolution_count;
+        if(p->cam_candidate)++p->revolutions_since_cam;
     }
     if (p->cam_candidate && (p->revolutions_since_cam > 2
         || (p->revolutions_since_cam == 2 && crank->tooth_index > p->config.cam_window_last))) {
@@ -103,4 +104,23 @@ tunuino_position_status tunuino_position_read(tunuino_position *p, uint64_t now,
         }
     }
     return p->state;
+}
+
+bool tunuino_position_aux_cam(tunuino_position *p, uint64_t now,
+    tunuino_cam_reading *reading) {
+    if (!reading) return false;
+    memset(reading, 0, sizeof(*reading));
+    tunuino_position_reading position;
+    if (tunuino_position_read(p, now, &position) != TUNUINO_POSITION_SYNCED
+        || !position.cycle_valid || !position.crank_valid || !p->crank.period_us
+        || now < p->crank.last_edge_us) return false;
+    const double fraction = (double)(now-p->crank.last_edge_us)/p->crank.period_us;
+    const unsigned width = position.tooth_index + 1u ==
+        (unsigned)p->config.crank.slots-p->config.crank.missing
+        ? p->config.crank.missing+1u : 1u;
+    if (fraction >= width) return false;
+    const double angle = (position.tooth_index+fraction)*36000.0/p->config.crank.slots
+        + position.revolution_phase*36000.0;
+    *reading = (tunuino_cam_reading){now, (uint32_t)(angle+0.5)%72000u, 1};
+    return true;
 }

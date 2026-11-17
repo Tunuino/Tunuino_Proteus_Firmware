@@ -177,3 +177,14 @@ jobs:
             -Ifirmware/include unit_tests/test_vvt.c firmware/src/*.c \
             -lm -o build/tests/test_vvt
           ./build/tests/test_vvt
+      - name: Compile and execute independent dual cam tests
+        shell: bash
+        env:
+          CC: ${{ matrix.compiler }}
+        run: |
+          set -euo pipefail
+          "$CC" -std=c11 -O1 -g -Wall -Wextra -Werror \
+            -fsanitize=address,undefined -fno-omit-frame-pointer \
+            -Ifirmware/include unit_tests/test_dual_cam.c firmware/src/*.c \
+            -lm -o build/tests/test_dual_cam
+          ./build/tests/test_dual_cam

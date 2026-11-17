@@ -28,6 +28,8 @@
 #define TUNUINO_DISPATCH_VVT UINT32_C(65536)
 #define TUNUINO_DISPATCH_VVT_TARGET UINT32_C(131072)
 #define TUNUINO_DISPATCH_CAM_CONTROL UINT32_C(262144)
+#define TUNUINO_DISPATCH_VVT2 UINT32_C(524288)
+#define TUNUINO_DISPATCH_CAM_PULSES UINT32_C(1048576)
 struct tunuino_device;
 /* Board-owned snapshots. Serialize dispatch with all updates, including DMA/ISR
  * producers. live_mailbox may transfer acquisition data to a USB-owner local

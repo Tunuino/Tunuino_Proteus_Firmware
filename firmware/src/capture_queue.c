@@ -24,11 +24,11 @@ tunuino_capture_status tunuino_capture_abort(tunuino_capture_queue *q) {
 tunuino_capture_status tunuino_capture_push(tunuino_capture_queue *q, tunuino_capture_event event) {
     tunuino_capture_status status = tunuino_capture_state(q);
     if (status != TUNUINO_CAPTURE_OK) { return status; }
-    if (event.kind != TUNUINO_CAPTURE_CRANK && event.kind != TUNUINO_CAPTURE_CAM) {
+    if (event.kind != TUNUINO_CAPTURE_CRANK && event.kind != TUNUINO_CAPTURE_CAM && event.kind != TUNUINO_CAPTURE_CAM2) {
         return fail(q,TUNUINO_CAPTURE_ARGUMENT);
     }
     if (q->have_last && (event.time_us < q->last_time_us
-        || (event.time_us == q->last_time_us && q->last_kind == TUNUINO_CAPTURE_CAM && event.kind == TUNUINO_CAPTURE_CRANK))) {
+        || (event.time_us == q->last_time_us && q->last_kind > event.kind))) {
         return fail(q,TUNUINO_CAPTURE_ORDER);
     }
     unsigned written = atomic_load_explicit(&q->written,memory_order_relaxed);

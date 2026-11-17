@@ -21,6 +21,7 @@ typedef struct {
     bool legacy,healthy,calibration_persisted;
     unsigned format;
     uint8_t service[TUNUINO_SERVICE_SIZE];
+    uint8_t scratch[TUNUINO_JOURNAL_RECORD_BYTES];
 } tunuino_config_journal;
 bool tunuino_journal_init(tunuino_config_journal *journal,const tunuino_journal_io *io,uint8_t settings[TUNUINO_IO_SETTINGS_SIZE]);
 bool tunuino_journal_save_combined(tunuino_config_journal *journal,const uint8_t settings[TUNUINO_IO_SETTINGS_SIZE],const uint8_t service[TUNUINO_SERVICE_SIZE],bool calibration_persisted);

@@ -6,6 +6,7 @@
 #include "tunuino/primary_input.h"
 #include "tunuino/vtec.h"
 #include "tunuino/vvt.h"
+#include "tunuino/vvt2.h"
 #include "tunuino/vvt_target.h"
 #include <string.h>
 
@@ -18,10 +19,10 @@ static int32_t signed16(const uint8_t *p) {
 }
 static size_t page_offset(unsigned page) {
     return page==1 ? 0u : page==2 ? TUNUINO_IO_CONFIG_SIZE
-        : page==3 ? TUNUINO_IO_CONFIG_SIZE+TUNUINO_IO_MAP_SIZE : page==4?TUNUINO_IO_AUX_OFFSET:page==5?TUNUINO_IO_AFR_OFFSET:page==6?TUNUINO_IO_VTEC_OFFSET:page==7?TUNUINO_IO_VVT_TARGET_OFFSET:TUNUINO_IO_VVT_TARGET2_OFFSET;
+        : page==3 ? TUNUINO_IO_CONFIG_SIZE+TUNUINO_IO_MAP_SIZE : page==4?TUNUINO_IO_AUX_OFFSET:page==5?TUNUINO_IO_AFR_OFFSET:page==6?TUNUINO_IO_VTEC_OFFSET:page==7?TUNUINO_IO_VVT_TARGET_OFFSET:page==8?TUNUINO_IO_VVT_TARGET2_OFFSET:page==9?TUNUINO_IO_VVT2_CONTROL_OFFSET:page==10?TUNUINO_IO_VVT2_TARGET_OFFSET:TUNUINO_IO_VVT2_TARGET2_OFFSET;
 }
 static size_t page_size(unsigned page) {
-    return page==1||page==4||page==6 ? TUNUINO_IO_CONFIG_SIZE : TUNUINO_IO_MAP_SIZE;
+    return page==1||page==4||page==6||page==9 ? TUNUINO_IO_CONFIG_SIZE : TUNUINO_IO_MAP_SIZE;
 }
 /* Only active format: 16x16, axes U16, cells signed S16. */
 static bool map_decode(tunuino_map *map, const uint8_t *bytes, tunuino_map_kind kind) {
@@ -38,7 +39,7 @@ static bool map_decode(tunuino_map *map, const uint8_t *bytes, tunuino_map_kind 
 }
 
 uint32_t tunuino_device_validation_errors(const uint8_t *p, size_t length) {
-    if (p==NULL || (length!=TUNUINO_IO_SETTINGS_SIZE&&length!=TUNUINO_IO_V8_SIZE&&length!=TUNUINO_IO_V7_SIZE&&length!=TUNUINO_IO_V5_SIZE&&length!=TUNUINO_IO_V4_SIZE&&length!=TUNUINO_IO_LEGACY_SIZE)) return TUNUINO_CONFIG_SCHEMA;
+    if (p==NULL || (length!=TUNUINO_IO_SETTINGS_SIZE&&length!=TUNUINO_IO_V9_SIZE&&length!=TUNUINO_IO_V8_SIZE&&length!=TUNUINO_IO_V7_SIZE&&length!=TUNUINO_IO_V5_SIZE&&length!=TUNUINO_IO_V4_SIZE&&length!=TUNUINO_IO_LEGACY_SIZE)) return TUNUINO_CONFIG_SCHEMA;
     uint32_t errors=0;
     if(tunuino_device_u16(p)!=TUNUINO_IO_SCHEMA || !tunuino_primary_input_validate(p[5],p[9])) errors|=TUNUINO_CONFIG_SCHEMA;
     bool locked=false;int16_t locked_angle=0;
@@ -125,7 +126,20 @@ uint32_t tunuino_device_validation_errors(const uint8_t *p, size_t length) {
         }
     }
     if(length>=TUNUINO_IO_V8_SIZE&&!tunuino_vvt_target_validate(p+TUNUINO_IO_VVT_TARGET_OFFSET))errors|=TUNUINO_CONFIG_VVT;
-    if(length==TUNUINO_IO_SETTINGS_SIZE&&!tunuino_vvt_target_validate(p+TUNUINO_IO_VVT_TARGET2_OFFSET))errors|=TUNUINO_CONFIG_VVT;
+    if(length>=TUNUINO_IO_V9_SIZE&&!tunuino_vvt_target_validate(p+TUNUINO_IO_VVT_TARGET2_OFFSET))errors|=TUNUINO_CONFIG_VVT;
+    if(length==TUNUINO_IO_SETTINGS_SIZE){
+        const uint8_t *control=p+TUNUINO_IO_VVT2_CONTROL_OFFSET;
+        tunuino_vvt_config second;
+        if(!tunuino_vvt2_decode(control,&second)
+            ||!tunuino_vvt2_allowed(control,p,p+TUNUINO_IO_AUX_OFFSET,p+TUNUINO_IO_VTEC_OFFSET))
+            errors|=TUNUINO_CONFIG_VVT;
+        else if(second.table_mode){
+            const size_t offset=second.table_mode==2?TUNUINO_IO_VVT2_TARGET2_OFFSET:TUNUINO_IO_VVT2_TARGET_OFFSET;
+            if(!p[6]||!tunuino_vvt_target_limits(p+offset,second.minimum,second.maximum))errors|=TUNUINO_CONFIG_VVT;
+        }
+        if(!tunuino_vvt_target_validate(p+TUNUINO_IO_VVT2_TARGET_OFFSET)
+            ||!tunuino_vvt_target_validate(p+TUNUINO_IO_VVT2_TARGET2_OFFSET))errors|=TUNUINO_CONFIG_VVT;
+    }
     if(p[102]>1 || (p[102] && (!has_profile||!p[2]||!p[6]||!p[8])))errors|=TUNUINO_CONFIG_AUTONOMOUS;
     if(p[2]>1 || p[3]<4 || p[3]>120 || p[4]<1 || p[4]>=p[3]/2
         || tunuino_device_u16(p+96)<1000 || tunuino_device_u16(p+96)>20000) errors|=TUNUINO_CONFIG_TRIGGER;
@@ -182,6 +196,8 @@ bool tunuino_device_validate(const uint8_t *p, size_t length) {
 
 static bool publish(tunuino_device *d) {
     d->cam2_generation=0;memset(&d->cam2,0,sizeof(d->cam2));
+    d->cam1_pulse_generation=0;memset(&d->cam1_pulses,0,sizeof(d->cam1_pulses));
+    memset(&d->cam2_phase,0,sizeof(d->cam2_phase));
     d->vss_generation=0;memset(&d->vss,0,sizeof(d->vss));
     memset(&d->input_filter,0,sizeof(d->input_filter));
     d->pressure_generation=0;d->pressure_valid_mask=0;memset(d->pressure_milli_kpa,0,sizeof(d->pressure_milli_kpa));
@@ -432,6 +448,13 @@ tunuino_dispatch_status tunuino_device_reply(tunuino_device *d,const tunuino_ide
         engine_timing_preview(d,body);
         size=TUNUINO_ENGINE_TIMING_SIZE;
     }
+    else if(length==9 && memcmp(q,"TUNUINO:C",9)==0 && (id->capabilities&TUNUINO_DISPATCH_CAM_PULSES)){
+        body[1]=1;const bool current=!d->dirty&&d->cam1_pulse_generation==d->generation;
+        body[2]=current?d->cam1_pulses.valid:0;body[3]=current?d->cam1_pulses.reason:6;
+        if(body[2]){put32(body+4,d->cam1_pulses.frequency_milli);put32(body+12,d->cam1_pulses.period_us);}
+        if(current){put32(body+16,d->cam1_pulses.age_ms);put32(body+24,d->cam1_pulses.count);}
+        put32(body+20,d->generation);size=28;
+    }
     else if(length==9 && memcmp(q,"TUNUINO:J",9)==0 && (id->capabilities&TUNUINO_DISPATCH_CAM2)) {
         body[1]=1;const bool current=!d->dirty&&d->cam2_generation==d->generation;
         body[2]=current?d->cam2.valid:0;body[3]=current?d->cam2.reason:6;
@@ -452,12 +475,14 @@ tunuino_dispatch_status tunuino_device_reply(tunuino_device *d,const tunuino_ide
         if(body[2]&2)put32(body+7,d->pressure_milli_kpa[1]);
         put32(body+11,d->generation);size=15;
     }
-    else if(length==9 && memcmp(q,"TUNUINO:H",9)==0) {
+    else if(length==9 && (memcmp(q,"TUNUINO:H",9)==0||
+        (memcmp(q,"TUNUINO:G",9)==0&&(id->capabilities&TUNUINO_DISPATCH_VVT2)))) {
         /* Cam acquisition v1: flags, reserved, phase centidegrees, captured
          * edge us, snapshot us, generation, wheel slots/missing, reserved. */
-        body[1]=1;body[2]=d->position_flags;
-        put32(body+4,d->cam.angle_centi);
-        put32(body+8,(uint32_t)(d->cam.time_us>>32));put32(body+12,(uint32_t)d->cam.time_us);
+        const tunuino_cam_reading *cam=q[8]=='G'?&d->cam2_phase:&d->cam;
+        body[1]=1;body[2]=d->dirty?0:(uint8_t)((d->position_flags&3)|(cam->valid?4:0));
+        put32(body+4,cam->angle_centi);
+        put32(body+8,(uint32_t)(cam->time_us>>32));put32(body+12,(uint32_t)cam->time_us);
         put32(body+16,(uint32_t)(d->position_time_us>>32));put32(body+20,(uint32_t)d->position_time_us);
         put32(body+24,d->generation);put16(body+28,d->active[3]);body[30]=d->active[4];size=32;
     }
@@ -481,7 +506,7 @@ tunuino_dispatch_status tunuino_device_reply(tunuino_device *d,const tunuino_ide
         body[1]=2;put16(body+2,100);put16(body+4,64);size=6;
     } else if(length>=3 && (q[0]=='r'||q[0]=='w'||q[0]=='b'||q[0]=='k')) {
         unsigned page=tunuino_device_u16(q+1);
-        if(page<1||page>8||(page==6&&!(id->capabilities&TUNUINO_DISPATCH_VTEC))||(page==7&&!(id->capabilities&TUNUINO_DISPATCH_VVT_TARGET))||(page==8&&!(id->capabilities&TUNUINO_DISPATCH_CAM_CONTROL)))body[0]=0x83;
+        if(page<1||page>11||(page>=9&&!(id->capabilities&TUNUINO_DISPATCH_VVT2))||(page==6&&!(id->capabilities&TUNUINO_DISPATCH_VTEC))||(page==7&&!(id->capabilities&TUNUINO_DISPATCH_VVT_TARGET))||(page==8&&!(id->capabilities&TUNUINO_DISPATCH_CAM_CONTROL)))body[0]=0x83;
         else if(q[0]=='w'&&page==6&&length>=8&&tunuino_device_u16(q+3)==0&&q[7]==2&&!(id->capabilities&TUNUINO_DISPATCH_VVT))body[0]=0x83;
         else if((q[0]=='w'||q[0]=='b')&&d->configuration_writable&&!d->configuration_writable())body[0]=0x84;
         else if(q[0]=='b' && length==3) {

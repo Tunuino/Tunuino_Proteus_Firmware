@@ -8,7 +8,7 @@
 #error "Capture queue requires always-lock-free C11 atomic unsigned integers"
 #endif
 #define TUNUINO_CAPTURE_CAPACITY 64u
-typedef enum { TUNUINO_CAPTURE_CRANK = 1, TUNUINO_CAPTURE_CAM = 2 } tunuino_capture_kind;
+typedef enum { TUNUINO_CAPTURE_CRANK = 1, TUNUINO_CAPTURE_CAM = 2, TUNUINO_CAPTURE_CAM2 = 3 } tunuino_capture_kind;
 typedef struct { uint64_t time_us; tunuino_capture_kind kind; } tunuino_capture_event;
 typedef enum {
     TUNUINO_CAPTURE_OK = 0, TUNUINO_CAPTURE_EMPTY, TUNUINO_CAPTURE_ARGUMENT,

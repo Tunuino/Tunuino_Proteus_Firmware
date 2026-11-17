@@ -42,7 +42,18 @@ static tunuino_primary_input primary_input,cam_input;
 static tunuino_vss_capture vss_capture;static tunuino_vss_tracker vss_tracker;
 static void vss_callback(void *argument){(void)argument;tunuino_vss_edge(&vss_capture,TIM2->CNT);}
 static tunuino_vss_capture cam2_capture;static tunuino_vss_tracker cam2_tracker;
-static void cam2_callback(void *argument){(void)argument;tunuino_vss_edge(&cam2_capture,TIM2->CNT);}
+static void queue_edge(uint32_t counter,tunuino_capture_kind kind){
+    unsigned head=edge_head;
+    if((unsigned)(head-edge_tail)>=64){edge_overflow=true;return;}
+    edges[head%64]=(tunuino_raw_capture){counter,kind};
+    __DMB();edge_head=head+1;
+}
+static void cam2_callback(void *argument){
+    (void)argument;chSysLockFromISR();const uint32_t now=TIM2->CNT;
+    const uint32_t before=cam2_capture.count;tunuino_vss_edge(&cam2_capture,now);
+    if(trigger_enabled&&cam2_capture.count!=before)queue_edge(now,TUNUINO_CAPTURE_CAM2);
+    chSysUnlockFromISR();
+}
 static uint8_t cam_first=1,cam_last=2,cam_phase;
 
 static void adc_error(ADCDriver *driver,adcerror_t error) {(void)driver;(void)error;adc_failed=true;}
@@ -122,14 +133,10 @@ bool board_io_save(void *user,const uint8_t *bytes,size_t length){
 }
 
 static void edge_callback(void *argument){
-    const uint32_t counter=TIM2->CNT;
-    if(!tunuino_primary_input_accept((uintptr_t)argument==0?&primary_input:&cam_input,counter,true))return;
-    unsigned head=edge_head;
-    if((unsigned)(head-edge_tail)>=64){edge_overflow=true;return;}
-    edges[head%64]=(tunuino_raw_capture){counter,(uintptr_t)argument==0?TUNUINO_CAPTURE_CRANK:TUNUINO_CAPTURE_CAM};
-    /* The main thread drains while holding the system lock. Both pads share
-     * EXTI9_5 and therefore have one serialized interrupt producer. */
-    __DMB();edge_head=head+1;
+    chSysLockFromISR();const uint32_t counter=TIM2->CNT;
+    if(tunuino_primary_input_accept((uintptr_t)argument==0?&primary_input:&cam_input,counter,true))
+        queue_edge(counter,(uintptr_t)argument==0?TUNUINO_CAPTURE_CRANK:TUNUINO_CAPTURE_CAM);
+    chSysUnlockFromISR();
 }
 static void configure_capture(tunuino_device *d,uint64_t now){
     tunuino_device_position(d,now,NULL,NULL);
@@ -215,7 +222,7 @@ void board_io_update(tunuino_device *d){
     if(ADCD1.state==ADC_READY&&(uint32_t)(ms-last_adc_start)>=2u){
         adc_failed=false;adc_completed=false;last_adc_start=ms;adcStartConversion(&ADCD1,&group,adc_samples,4);
     }
-    tunuino_position_reading position={0};tunuino_cam_reading cam={0};uint64_t crank_edge=0;
+    tunuino_position_reading position={0};tunuino_cam_reading cam={0},cam2_phase_reading={0};uint64_t crank_edge=0;
     if(trigger_enabled){
         /* Latch the complete pending batch before taking the current timer.
          * Do not mask IRQs while decoding, serializing or touching flash. */
@@ -223,6 +230,14 @@ void board_io_update(tunuino_device *d){
         chSysLock();
         while(edge_tail!=edge_head&&count<64){pending[count++]=edges[edge_tail%64];++edge_tail;}
         lost=edge_overflow;counter=TIM2->CNT;chSysUnlock();
+        /* EXTI groups can report simultaneous edges in different IRQ order.
+         * Sort one locked snapshot by timer age, with crank before both cams. */
+        for(size_t i=1;i<count;++i){
+            tunuino_raw_capture item=pending[i];size_t j=i;
+            while(j&&((uint32_t)(counter-pending[j-1].counter)<(uint32_t)(counter-item.counter)
+                ||(pending[j-1].counter==item.counter&&pending[j-1].kind>item.kind))){pending[j]=pending[j-1];--j;}
+            pending[j]=item;
+        }
         uint64_t observed;
         /* source_sample supports a capture per channel, so replay a complete
          * chronological batch against one coherent observation. */
@@ -232,12 +247,19 @@ void board_io_update(tunuino_device *d){
             for(size_t i=0;i<count;++i)if(tunuino_capture_source_push(&capture,pending[i].counter,pending[i].kind)!=TUNUINO_SOURCE_OK){++trigger_errors;trigger_enabled=false;break;}
             size_t processed;(void)tunuino_capture_processor_drain(&capture.processor,observed,64,&processed);
             if(trigger_enabled)(void)tunuino_capture_processor_anchor(&capture.processor,observed,&position,&crank_edge);
-            if(trigger_enabled)(void)tunuino_capture_processor_cam(&capture.processor,observed,&cam);
+            if(trigger_enabled){
+                (void)tunuino_capture_processor_cam(&capture.processor,observed,&cam);
+                (void)tunuino_capture_processor_cam2(&capture.processor,observed,&cam2_phase_reading);
+                (void)tunuino_capture_processor_pulses(&capture.processor,0,observed,1000,&d->cam1_pulses);
+                d->cam1_pulse_generation=d->generation;
+            }
         }
     }
     tunuino_device_sample(d,now/1000,raw,adc_good&&(uint32_t)(ms-last_adc_good)<100,
         (uint32_t)(position.rpm*1000+0.5),position.crank_valid!=0,position.tooth_index,trigger_errors);
     tunuino_device_position(d,board_io_time_us(),&position,&cam);
+    d->cam2_phase=cam2_phase_reading;
+    if(!trigger_enabled){memset(&d->cam1_pulses,0,sizeof(d->cam1_pulses));d->cam1_pulse_generation=0;}
     chSysLock();const tunuino_vss_capture vss_snapshot=vss_capture,cam2_snapshot=cam2_capture;const uint64_t vss_now=board_io_time_us();chSysUnlock();
     d->vss=tunuino_vss_sample(&vss_tracker,&vss_snapshot,d->active+TUNUINO_VSS_OFFSET,vss_now);d->vss_generation=d->generation;
     d->cam2=tunuino_cam2_sample(&cam2_tracker,&cam2_snapshot,d->active+TUNUINO_CAM2_OFFSET,vss_now);d->cam2_generation=d->generation;

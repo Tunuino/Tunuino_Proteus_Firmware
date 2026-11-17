@@ -2,6 +2,7 @@
 #ifndef TUNUINO_POSITION_H
 #define TUNUINO_POSITION_H
 #include "tunuino/crank.h"
+#include <stdbool.h>
 /* Experimental one selected cam edge per 720 degrees. Window refers to the
  * index of the last crank tooth, not an interpolated angle or TDC reference. */
 typedef struct {
@@ -34,6 +35,7 @@ typedef struct {
     uint8_t configured, crank_valid, cam_candidate, cycle_valid, revolutions_since_cam;
     tunuino_position_status state;
     tunuino_cam_reading cam;
+    uint64_t revolution_count;
 } tunuino_position;
 tunuino_position_status tunuino_position_init(tunuino_position *position,
     const tunuino_position_config *config, uint64_t now_us);
@@ -43,5 +45,9 @@ tunuino_position_status tunuino_position_poll(tunuino_position *position, uint64
 tunuino_position_status tunuino_position_read(tunuino_position *position, uint64_t now_us,
     tunuino_position_reading *reading);
 tunuino_position_status tunuino_position_cam_read(tunuino_position *position, uint64_t now_us,
+    tunuino_cam_reading *reading);
+/* Independent cam measurement using the confirmed engine-cycle parity.
+ * It never establishes or changes crank/CAM1 synchronisation. */
+bool tunuino_position_aux_cam(tunuino_position *position, uint64_t now_us,
     tunuino_cam_reading *reading);
 #endif

@@ -44,6 +44,10 @@ tunuino_capture_process_status tunuino_capture_processor_init(tunuino_capture_pr
     /* No concurrent producer/consumer allowed during initialization. */
     p->configured = 0; p->state = TUNUINO_PROCESS_ARGUMENT;
     p->scope_observer=NULL;p->scope_user=NULL;
+    p->cam2_candidate=false;p->cam2_revolution=0;
+    memset(&p->cached_cam,0,sizeof(p->cached_cam));
+    memset(&p->cached_cam2,0,sizeof(p->cached_cam2));
+    for(unsigned i=0;i<2;++i)tunuino_vss_reset(&p->cam_pulses[i],&p->cam_pulse_trackers[i],0);
     memset(&p->cached,0,sizeof(p->cached));
     if (config == NULL) { return p->state; }
     p->decoder_status = tunuino_position_init(&p->position,config,now);
@@ -82,13 +86,23 @@ tunuino_capture_process_status tunuino_capture_processor_drain(tunuino_capture_p
         if (event.kind == TUNUINO_CAPTURE_CRANK) {
             p->decoder_status = tunuino_position_crank_edge(&p->position,event.time_us);
             p->last_crank_us = event.time_us; p->have_crank = 1; p->expired = 0;
-        } else {
+        } else if(event.kind == TUNUINO_CAPTURE_CAM) {
+            tunuino_vss_edge(&p->cam_pulses[0],(uint32_t)event.time_us);
             p->decoder_status = tunuino_position_cam_edge(&p->position,event.time_us);
+        } else {
+            tunuino_vss_edge(&p->cam_pulses[1],(uint32_t)event.time_us);
+            const bool measured=tunuino_position_aux_cam(&p->position,event.time_us,&p->cached_cam2);
+            const uint64_t revolution=p->position.revolution_count;
+            const bool repeated=p->cam2_candidate&&revolution-p->cam2_revolution!=2;
+            p->cached_cam2.valid=measured&&p->cam2_candidate&&!repeated;
+            p->cam2_candidate=measured&&!repeated;
+            p->cam2_revolution=revolution;
         }
         if(p->scope_observer)p->scope_observer(p->scope_user,event);
         ++*processed;
         p->decoder_status = tunuino_position_read(&p->position,event.time_us,&p->cached);
         (void)tunuino_position_cam_read(&p->position,event.time_us,&p->cached_cam);
+        if(!p->cached.cycle_valid){p->cam2_candidate=false;memset(&p->cached_cam2,0,sizeof(p->cached_cam2));}
         if (p->decoder_status == TUNUINO_POSITION_CLOCK) { return fail(p,TUNUINO_PROCESS_CLOCK); }
         if (p->decoder_status == TUNUINO_POSITION_ARGUMENT) { return fail(p,TUNUINO_PROCESS_ARGUMENT); }
     }
@@ -123,4 +137,27 @@ tunuino_capture_process_status tunuino_capture_processor_cam(tunuino_capture_pro
     tunuino_capture_process_status status=tunuino_capture_processor_read(p,now,&position);
     if (status==TUNUINO_PROCESS_READY && position.cycle_valid) *reading=p->cached_cam;
     return status;
+}
+
+tunuino_capture_process_status tunuino_capture_processor_cam2(
+    tunuino_capture_processor *p, uint64_t now, tunuino_cam_reading *reading) {
+    if(!reading) return TUNUINO_PROCESS_ARGUMENT;
+    memset(reading,0,sizeof(*reading));
+    tunuino_position_reading position;
+    const tunuino_capture_process_status status=tunuino_capture_processor_read(p,now,&position);
+    if(status==TUNUINO_PROCESS_READY && position.cycle_valid) *reading=p->cached_cam2;
+    return status;
+}
+bool tunuino_capture_processor_pulses(tunuino_capture_processor *p,
+    unsigned channel,uint64_t now,uint16_t timeout_ms,tunuino_vss_reading *reading) {
+    if(!reading) return false;
+    memset(reading,0,sizeof(*reading));
+    if(!p||!p->configured||channel>1||timeout_ms<100||timeout_ms>5000) return false;
+    const tunuino_capture_process_status status=refresh(p,now);
+    if(status!=TUNUINO_PROCESS_READY && status!=TUNUINO_PROCESS_NO_SIGNAL) return false;
+    uint8_t config[14]={1,1,0,0};
+    config[8]=(uint8_t)(timeout_ms>>8);config[9]=(uint8_t)timeout_ms;
+    *reading=tunuino_vss_sample(&p->cam_pulse_trackers[channel],&p->cam_pulses[channel],config,now);
+    if(reading->valid==1&&reading->reason==7)reading->reason=0;
+    return true;
 }

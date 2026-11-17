@@ -15,7 +15,7 @@
 */
 
 /*
- * Tunuino adaptation: STM32F427 bench, flash 128 KiB, SRAM1 subset 64 KiB.
+ * Tunuino adaptation: STM32F427 bench, flash 128 KiB, SRAM1 112 KiB.
  * Note: Use of ram1, ram2 and ram3 is mutually exclusive with use of ram0.
  */
 MEMORY
@@ -28,7 +28,7 @@ MEMORY
     flash5 (rx) : org = 0x00000000, len = 0
     flash6 (rx) : org = 0x00000000, len = 0
     flash7 (rx) : org = 0x00000000, len = 0
-    ram0   (wx) : org = 0x20000000, len = 64k    /* Restricted SRAM1 subset */
+    ram0   (wx) : org = 0x20000000, len = 112k   /* Complete SRAM1, DMA accessible */
     ram1   (wx) : org = 0x20000000, len = 112k    /* SRAM1 */
     ram2   (wx) : org = 0x2001C000, len = 16k     /* SRAM2 */
     ram3   (wx) : org = 0x20020000, len = 64k     /* SRAM3 */
