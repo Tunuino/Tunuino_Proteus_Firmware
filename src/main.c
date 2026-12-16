@@ -32,9 +32,11 @@ static void check_request(uint8_t b) {
 static volatile uint32_t ticks;
 static uint8_t uid[12];
 static char serial[25];
+#ifndef LOADER
 static parser_t parser;
 static uint8_t reply[RESPONSE_LEN];
 static size_t pending;
+#endif
 
 void SysTick_Handler(void) { ++ticks; }
 uint32_t tusb_time_millis_api(void) { return ticks; }

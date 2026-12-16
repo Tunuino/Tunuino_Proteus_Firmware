@@ -26,7 +26,7 @@ void boot_start(void) {
 static int flash_done(void) {
     while(FLASH->SR & FLASH_SR_BSY) {}
     return !(FLASH->SR & (FLASH_SR_PGSERR|FLASH_SR_PGPERR|FLASH_SR_PGAERR|
-                          FLASH_SR_WRPERR|FLASH_SR_OPERR|FLASH_SR_RDERR));
+                          FLASH_SR_WRPERR|FLASH_SR_SOP|FLASH_SR_RDERR));
 }
 
 static int store_word(uint32_t offset) {
@@ -53,7 +53,7 @@ static int commit(void) {
     FLASH->KEYR=0xcdef89ab;
     int ok=!(FLASH->CR & FLASH_CR_LOCK);
     FLASH->SR=FLASH_SR_PGSERR|FLASH_SR_PGPERR|FLASH_SR_PGAERR|FLASH_SR_WRPERR|
-              FLASH_SR_OPERR|FLASH_SR_RDERR|FLASH_SR_EOP;
+              FLASH_SR_SOP|FLASH_SR_RDERR|FLASH_SR_EOP;
     for(unsigned sector=2;ok && sector<=4;sector++) {
         FLASH->CR=FLASH_CR_PSIZE_1|FLASH_CR_SER|(sector<<FLASH_CR_SNB_Pos);
         FLASH->CR|=FLASH_CR_STRT;
