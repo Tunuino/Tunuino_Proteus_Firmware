@@ -14,7 +14,7 @@ def feed(data):
             replies.append(response.raw)
     return replies
 request=frame(b"TUNUINO?")
-body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,3])+b'TN01'+uid
+body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,4])+b'TN01'+uid
 expected=frame(body)
 for i in range(len(request)):
     bad=bytearray(request)
@@ -29,5 +29,42 @@ subprocess.run(["./test-status"],check=True)
 
 info=frame(b"TNINFO01")
 assert not feed(info[:-1]+bytes([info[-1]^1]))
-assert feed(info+request)==[frame(b"TNINFO01"+bytes(6)+bytes([3])+bytes(5)+uid),expected]
+assert feed(info+request)==[frame(b"TNINFO01"+bytes(6)+bytes([7])+bytes(5)+uid),expected]
 print("PASS: metadata framing, integrity and legacy request recovery")
+
+subprocess.run(["cc","-Wall","-Wextra","-Werror","-fPIC","-shared","-Inotes","-Iboot","notes/notes.c","tests/notes.c","boot/package.c","-o","notes.so"],check=True)
+notes=c.CDLL(str(pathlib.Path("notes.so").resolve()))
+notes.setup()
+def note(seq=None,text=b'',serial=uid,bad=False,fail=False):
+    data=frame((b'TNREAD01' if seq is None else b'TNWRITE1')+serial+struct.pack('<I',seq or 0)+text.ljust(2032,b'\0'))
+    if bad: data=data[:-1]+bytes([data[-1]^1])
+    out=c.create_string_buffer(2062)
+    for i,b in enumerate(data):
+        result=notes.note_feed(b,i,uid,out)
+    if bad or serial!=uid:
+        assert result==-1
+        return
+    assert result==2 and frame(out.raw[2:-4])==out.raw and out.raw[10:22]==uid
+    assert out.raw[2:10]==(b'TNERROR1' if fail else b'TNNOTE01')
+    return struct.unpack_from('<I',out.raw,22)[0],out.raw[26:-4].rstrip(b'\0')
+assert note()==(0,b'')
+s='Motor äç\r\n123'.encode()
+note(0,s,bad=True)
+note(0,s,serial=bytes(12))
+assert note(0,s)==(1,s)
+notes.note_reset()
+assert note()==(1,s) and note(1,s)==(1,s)
+note(0,b'stale',fail=True)
+flag=c.c_int.in_dll(notes,'interrupted')
+flag.value=1
+note(1,b'loss',fail=True)
+flag.value=0
+assert note()==(1,s)
+for i in range(1,270):
+    msg=str(i).encode()
+    assert note(i,msg)==(i+1,msg)
+assert note(270,b'x'*2031)==(271,b'x'*2031)
+assert note(271)==(272,b'')
+notes.foreign()
+note(272,b'forbidden',fail=True)
+print('PASS: notes UTF-8, UID, stale edit, CRC, interrupted write, rotations, clear and foreign data')

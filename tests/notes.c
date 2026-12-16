@@ -1,0 +1,12 @@
+#include "notes.h"
+#include <string.h>
+static note_t banks[2][COUNT];
+int interrupted;
+const note_t *note_bank(unsigned bank) { return banks[bank]; }
+int note_program(unsigned bank,unsigned slot,const note_t *entry,int erase) {
+    if(erase) memset(banks[bank],255,sizeof banks[bank]);
+    memcpy(&banks[bank][slot],entry,sizeof *entry-(interrupted?4:0));
+    return !interrupted;
+}
+void setup(void) { memset(banks,255,sizeof banks); }
+void foreign(void) { banks[1][12].magic=0; }

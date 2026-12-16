@@ -34,6 +34,7 @@ static uint8_t uid[12];
 static char serial[25];
 #ifndef LOADER
 #include "status.h"
+#include "notes.h"
 static indicators_t indicators;
 static void set_leds(uint32_t on) {
     GPIOE->BSRR=((LED_MASK & ~on)<<16) | (LED_MASK & on);
@@ -55,8 +56,8 @@ static void refresh_leds(void) {
     }
 }
 static parser_t parser;
-static uint8_t reply[RESPONSE_LEN];
-static size_t pending;
+static uint8_t reply[NOTE_PACKET];
+static size_t pending,reply_len;
 #endif
 
 void SysTick_Handler(void) { ++ticks; }
@@ -67,6 +68,7 @@ void tud_umount_cb(void) {
     boot_abort();
 #else
     indicators=(indicators_t){0};
+    note_reset();
     used=parser.used=pending=0;
 #endif
 }
@@ -167,9 +169,22 @@ int main(void) {
         while(!pending && tud_cdc_available()) {
             int32_t b=tud_cdc_read_char();
             if(b<0) break;
+            int note=note_feed((uint8_t)b,ticks,uid,reply);
+            if(note) {
+                used=parser.used=0;
+                if(note==2) {
+                    pending=reply_len=NOTE_PACKET;
+                    indicators.comm=true;
+                    indicators.last_query=ticks;
+                } else if(note<0) {
+                    indicators.warning=true;
+                    indicators.last_bad_crc=ticks;
+                }
+                continue;
+            }
             check_request((uint8_t)b);
             if(identity_feed(&parser,(uint8_t)b,uid,reply)) {
-                pending=RESPONSE_LEN;
+                pending=reply_len=RESPONSE_LEN;
                 indicators.comm=true;
                 indicators.last_query=ticks;
             } else if(parser.bad_crc) {
@@ -178,7 +193,7 @@ int main(void) {
             }
         }
         if(pending) {
-            pending-=tud_cdc_write(reply+RESPONSE_LEN-pending,pending);
+            pending-=tud_cdc_write(reply+reply_len-pending,pending);
             tud_cdc_write_flush();
         }
 #endif
