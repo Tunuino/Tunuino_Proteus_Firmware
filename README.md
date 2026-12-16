@@ -11,3 +11,9 @@ The USB CDC device uses the legacy Tunuino test IDs CAFE:4001. These IDs are sha
 On Ubuntu with gcc-arm-none-eabi, libnewlib-arm-none-eabi, gcc, curl and Python 3, run `python3 test.py` and `bash build.sh`. Dependencies are pinned in the build script. Outputs are BIN, HEX, ELF and checksums. Third-party license notices accompany the artifacts.
 
 Hardware reference: https://github.com/Tunuino/proteus/tree/383558bf7ca1c53ad8bbd8fdc9dd3a4187013c46/export/v0.7
+
+## Configuration reference
+
+Use the [MTune engine settings](https://www.maxxecu.com/webhelp/settings-configuration-engine_settings.html) as the functional reference for the independent Tunuino configuration model. [MaxxECU RACE](https://www.maxxecu.com/products/race/) uses a Cortex-M3 plus auxiliary processors. No binary, memory layout, timing performance or peripheral equivalence is assumed for the Proteus Cortex-M4.
+
+The config directory is tested separately and excluded from the USB image. The piston model uses a half-open cycle interval to avoid duplicate events at zero and the end of the cycle. Twelve cylinders is the current Tunuino editor limit. Rotary geometry remains unverified. These checks cover configuration consistency only. Nothing here drives the engine or changes ECU memory.

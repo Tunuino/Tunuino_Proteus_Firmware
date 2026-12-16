@@ -11,7 +11,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 test.py
+      - name: Validate engine settings on host
+        run: cc -std=c11 -Wall -Wextra -Werror -Iconfig config/engine.c tests/engine.c -o /tmp/test-engine && /tmp/test-engine
       - run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi
+      - name: Check Cortex-M4 compilation without linking to USB firmware
+        run: arm-none-eabi-gcc -std=c11 -mcpu=cortex-m4 -mthumb -Wall -Wextra -Werror -c config/engine.c -o /tmp/engine.o
       - run: bash build.sh
       - uses: actions/upload-artifact@v4
         with:
