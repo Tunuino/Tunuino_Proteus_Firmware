@@ -33,6 +33,27 @@ static volatile uint32_t ticks;
 static uint8_t uid[12];
 static char serial[25];
 #ifndef LOADER
+#include "status.h"
+static indicators_t indicators;
+static void set_leds(uint32_t on) {
+    GPIOE->BSRR=((LED_MASK & ~on)<<16) | (LED_MASK & on);
+}
+static void init_leds(void) {
+    RCC->AHB1ENR|=RCC_AHB1ENR_GPIOEEN;
+    (void)RCC->AHB1ENR;
+    set_leds(0);
+    GPIOE->OTYPER &= ~LED_MASK;
+    GPIOE->MODER=(GPIOE->MODER & ~(0xffu<<6)) | (0x55u<<6);
+}
+static void refresh_leds(void) {
+    static uint32_t previous;
+    // No engine-state provider in the USB bench application.
+    uint32_t on=indicator_mask(&indicators,ticks,ENGINE_UNKNOWN);
+    if(on!=previous) {
+        set_leds(on);
+        previous=on;
+    }
+}
 static parser_t parser;
 static uint8_t reply[RESPONSE_LEN];
 static size_t pending;
@@ -45,6 +66,7 @@ void tud_umount_cb(void) {
 #ifdef LOADER
     boot_abort();
 #else
+    indicators=(indicators_t){0};
     used=parser.used=pending=0;
 #endif
 }
@@ -105,6 +127,7 @@ int main(void) {
 #ifdef LOADER
     boot_start();
 #else
+    init_leds();
     SCB->VTOR=APP;
     __DSB(); __ISB();
 #endif
@@ -115,9 +138,19 @@ int main(void) {
         serial[2*i]=hex[uid[i]>>4];
         serial[2*i+1]=hex[uid[i]&15];
     }
+#ifdef LOADER
     tusb_init();
+#else
+    if(!tusb_init()) {
+        set_leds(LED_ERROR);
+        for(;;) {}
+    }
+#endif
     for(;;) {
         tud_task();
+#ifndef LOADER
+        refresh_leds();
+#endif
         if(!tud_mounted()) continue;
 #ifdef LOADER
         boot_poll(ticks);
@@ -126,7 +159,14 @@ int main(void) {
             int32_t b=tud_cdc_read_char();
             if(b<0) break;
             check_request((uint8_t)b);
-            if(identity_feed(&parser,(uint8_t)b,uid,reply)) pending=RESPONSE_LEN;
+            if(identity_feed(&parser,(uint8_t)b,uid,reply)) {
+                pending=RESPONSE_LEN;
+                indicators.comm=true;
+                indicators.last_query=ticks;
+            } else if(parser.bad_crc) {
+                indicators.warning=true;
+                indicators.last_bad_crc=ticks;
+            }
         }
         if(pending) {
             pending-=tud_cdc_write(reply+RESPONSE_LEN-pending,pending);

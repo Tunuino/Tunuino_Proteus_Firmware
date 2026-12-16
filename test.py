@@ -14,7 +14,7 @@ def feed(data):
             replies.append(response.raw)
     return replies
 request=frame(b"TUNUINO?")
-body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,1])+bytes(4)+uid
+body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,2])+bytes(4)+uid
 expected=frame(body)
 for i in range(len(request)):
     bad=bytearray(request)
@@ -23,3 +23,6 @@ for i in range(len(request)):
 assert not feed(frame(b"UNKNOWN?")+request[:5])
 assert feed(request[5:]+request)==[expected,expected]
 print("PASS: framed Tunuino identity, CRC32, UID, noise, fragmentation and consecutive packets")
+
+subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror","-Isrc","tests/status.c","src/identity.c","-o","test-status"],check=True)
+subprocess.run(["./test-status"],check=True)
