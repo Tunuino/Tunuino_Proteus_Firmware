@@ -30,7 +30,7 @@ int identity_feed(parser_t *s,uint8_t byte,const uint8_t uid[12],uint8_t out[RES
     body[9]=1; // Proteus
     body[10]=1; // F427
     body[12]=7; // PCB 0.7
-    body[14]=1; // firmware 0.1.0
+    body[14]=1; body[15]=1; // firmware 0.1.1
     memcpy(body+20,uid,12);
     uint32_t crc=crc32(body,32);
     for(unsigned i=0;i<4;i++) out[34+i]=(uint8_t)(crc>>(24-8*i));

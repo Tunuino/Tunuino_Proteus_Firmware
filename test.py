@@ -14,7 +14,7 @@ def feed(data):
             replies.append(response.raw)
     return replies
 request=frame(b"TUNUINO?")
-body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,0])+bytes(4)+uid
+body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,1])+bytes(4)+uid
 expected=frame(body)
 for i in range(len(request)):
     bad=bytearray(request)

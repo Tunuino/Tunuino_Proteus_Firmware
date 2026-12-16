@@ -1,6 +1,32 @@
 #include "stm32f4xx.h"
 #include "tusb.h"
 #include "identity.h"
+#include "package.h"
+#ifdef LOADER
+void boot_start(void);
+void boot_poll(uint32_t now);
+void boot_abort(void);
+#define USB_PID 0x4002
+#define USB_NAME "Tunuino F427 Bootloader"
+#else
+#define USB_PID 0x4001
+#define USB_NAME "Tunuino Proteus F4"
+static uint8_t enter[18];
+static unsigned used;
+static void check_request(uint8_t b) {
+    static const uint8_t cmd[]={0,12,'T','U','N','U','I','N','O',':','B','O','O','T',0x93,0xb2,0xb6,0x40};
+    enter[used++]=b;
+    if(used<sizeof enter) return;
+    if(!memcmp(enter,cmd,sizeof enter)) {
+        tud_disconnect();
+        REQUEST[0]=REQUEST_MAGIC;
+        REQUEST[1]=~REQUEST_MAGIC;
+        __DSB();
+        NVIC_SystemReset();
+    }
+    memmove(enter,enter+1,--used);
+}
+#endif
 #include <string.h>
 
 static volatile uint32_t ticks;
@@ -13,14 +39,20 @@ static size_t pending;
 void SysTick_Handler(void) { ++ticks; }
 uint32_t tusb_time_millis_api(void) { return ticks; }
 void OTG_FS_IRQHandler(void) { tud_int_handler(0); }
-void tud_umount_cb(void) { parser.used=0; pending=0; }
-void tud_mount_cb(void) { parser.used=0; pending=0; }
+void tud_umount_cb(void) {
+#ifdef LOADER
+    boot_abort();
+#else
+    used=parser.used=pending=0;
+#endif
+}
+void tud_mount_cb(void) { tud_umount_cb(); }
 
 static const tusb_desc_device_t device={
     .bLength=sizeof(tusb_desc_device_t),.bDescriptorType=TUSB_DESC_DEVICE,
     .bcdUSB=0x0200,.bDeviceClass=TUSB_CLASS_MISC,.bDeviceSubClass=MISC_SUBCLASS_COMMON,
     .bDeviceProtocol=MISC_PROTOCOL_IAD,.bMaxPacketSize0=64,
-    .idVendor=0xcafe,.idProduct=0x4001,.bcdDevice=0x0100,
+    .idVendor=0xcafe,.idProduct=USB_PID,.bcdDevice=0x0100,
     .iManufacturer=1,.iProduct=2,.iSerialNumber=3,.bNumConfigurations=1
 };
 static const uint8_t config[]={
@@ -32,7 +64,7 @@ const uint8_t *tud_descriptor_configuration_cb(uint8_t index) { return index?NUL
 const uint16_t *tud_descriptor_string_cb(uint8_t index,uint16_t language) {
     (void)language;
     static uint16_t result[32];
-    const char *names[]={"","Tunuino","Tunuino Proteus F4",serial};
+    const char *names[]={"","Tunuino",USB_NAME,serial};
     if(index>=4) return NULL;
     unsigned n=1;
     if(!index) result[1]=0x409;
@@ -68,6 +100,12 @@ static void usb_clock(void) {
 }
 
 int main(void) {
+#ifdef LOADER
+    boot_start();
+#else
+    SCB->VTOR=APP;
+    __DSB(); __ISB();
+#endif
     usb_clock();
     for(unsigned i=0;i<12;i++) {
         const char hex[]="0123456789ABCDEF";
@@ -79,14 +117,19 @@ int main(void) {
     for(;;) {
         tud_task();
         if(!tud_mounted()) continue;
+#ifdef LOADER
+        boot_poll(ticks);
+#else
         while(!pending && tud_cdc_available()) {
             int32_t b=tud_cdc_read_char();
             if(b<0) break;
+            check_request((uint8_t)b);
             if(identity_feed(&parser,(uint8_t)b,uid,reply)) pending=RESPONSE_LEN;
         }
         if(pending) {
             pending-=tud_cdc_write(reply+RESPONSE_LEN-pending,pending);
             tud_cdc_write_flush();
         }
+#endif
     }
 }

@@ -13,27 +13,25 @@ fetch stm STMicroelectronics/cmsis-device-f4 5f41fb29d22773896c780052bf61e47fc92
 fetch core ARM-software/CMSIS_5 2b7495b8535bdcb306dac29b9ded4cfb679d7e5c
 usb=deps/tinyusb/src
 st=deps/stm/Source/Templates
-base=out/Tunuino-Proteus-F427-v07-USB-0.1.0
+compile() {
+local base=out/$1 addr=$2 size=$3
+shift 3
 arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -Os -g -std=gnu11 -Wall -Werror=implicit-function-declaration \
  -DSTM32F427xx -DHSE_VALUE=8000000U -Isrc -I$usb -Ideps/stm/Include -Ideps/core/CMSIS/Core/Include \
- -ffunction-sections -fdata-sections -Wl,--gc-sections -Tproteus.ld --specs=nosys.specs \
+ -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--defsym=IMAGE_BASE=$addr,--defsym=IMAGE_SIZE=$size -Tproteus.ld -Iboot "$@" --specs=nosys.specs \
  $st/gcc/startup_stm32f427xx.s $st/system_stm32f4xx.c src/*.c \
  $usb/tusb.c $usb/common/tusb_fifo.c $usb/device/usbd{,_control}.c \
  $usb/class/cdc/cdc_device.c $usb/portable/synopsys/dwc2/{dcd_dwc2,dwc2_common}.c -o "$base.elf"
 arm-none-eabi-size "$base.elf"
 arm-none-eabi-objcopy -O binary "$base.elf" "$base.bin"
-arm-none-eabi-objcopy -O ihex "$base.elf" "$base.hex"
-python3 - "$base.bin" <<'PY'
-import sys,struct
-b=open(sys.argv[1],"rb").read()
-v=struct.unpack_from("<84I",b)
-assert v[0]==0x20030000
-for i in [1,15,83]:
-    assert v[i]&1 and 0x8000000<v[i]<0x8000000+len(b) and v[i]!=v[2]
-print("PASS: RAM stack, reset, SysTick and USB FS vectors")
-PY
+}
+compile boot 0x08000000 32768 -DLOADER boot/loader.c boot/package.c
+compile app 0x08008200 97792
+cc -std=c11 -Wall -Wextra -Werror -fPIC -shared boot/package.c -o package.so
+python3 tools/package.py
+arm-none-eabi-objcopy -I binary -O ihex --change-addresses 0x08000000 out/Proteus-F427-v07-first-install.bin out/Proteus-F427-v07-first-install.hex
 cp README.md LICENSE out/
 cp deps/tinyusb/LICENSE out/TinyUSB-LICENSE
 cp deps/stm/LICENSE.md out/STM32-LICENSE
 cp deps/core/LICENSE.txt out/CMSIS-LICENSE
-(cd out && sha256sum *.bin *.hex *.elf > SHA256SUMS)
+(cd out && sha256sum *.bin *.hex *.elf *.firmware > SHA256SUMS)

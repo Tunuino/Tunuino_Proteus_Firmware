@@ -1,10 +1,13 @@
-# Tunuino Proteus firmware 0.1.0
+# Tunuino Proteus 0.7 — USB bench bootloader v1 and firmware 0.1.1
 
-USB identification milestone for an isolated, unloaded Proteus 0.7 bench board with STM32F427ZG and 8 MHz HSE. Not engine firmware. No ignition, injection, actuator control, calibration, power monitoring or flash commands. Do not connect vehicle loads. Reset pin states are not a guarantee of output safety.
+Bench development only, STM32F427ZG and 8 MHz HSE. No engine control. Use an isolated board without loads. This changes the flash layout. Never install on a running vehicle. A verified full backup and independent ROM DFU recovery are prerequisites. Hardware testing is pending.
 
-This is a standalone image at 0x08000000. Installing it would replace existing firmware and any bootloader at that address. No bootloader offset or recovery mechanism is included. Confirm the MCU, board revision, complete backup and recovery path before any programming. No physical board validation yet.
-
-The USB CDC device uses the legacy Tunuino test IDs CAFE:4001. These IDs are shared, not a production allocation. The host must validate the full reply. The only query is the 8 ASCII bytes TUNUINO? framed by a big-endian 16-bit body length and a big-endian CRC32 of the body. The 32-byte response contains status, TUNUINO, protocol 1, family 1, MCU 1, revision 0.7, firmware 0.1.0, four reserved bytes and the 12-byte STM32 UID. A connection only confirms identity.
+* First installation: only Proteus-F427-v07-first-install.hex combines loader and application. The two ELF and raw component files are for debugging. Do not write app.bin at flash base.
+* Updates: Tunuino-Proteus-0.1.1.firmware is a Tunuino-specific container, incompatible with MaxxECU files. Tunuino 0.1.14 supports normal identification, not this new updater.
+* Sectors 0–1 hold the loader (32 KiB). Sectors 2–4 hold a 512-byte header and up to 97792 bytes of application. The USB loader has no erase operations beyond sector 4. The first-install programmer must avoid mass erase. This does not certify existing calibrations for use with this firmware.
+* The application returns its UID and version via TUNUINO? on CAFE:4001. A framed TUNUINO:BOOT request resets into CAFE:4002 via a one-shot RAM flag. No valid image also selects the loader. USB IDs are for bench use only.
+* In boot mode, send ASCII TNINFO000001 to identify. TNUPDATE followed by little-endian uint32 package size requests staging. Wait for SEND then transfer the package. Wait for READY. Only TNCOMMIT followed by the four CRC bytes from offset 20 initiates programming. Idle timeout before commit is 10 seconds. Success resets the board. Recheck identity after reconnect. CRC32 detects corruption, not authenticity. Use only locally trusted images on an isolated USB connection.
+* This single-slot design supports retry after an interrupted application update, not automatic rollback. Interruption during initial loader installation requires hardware DFU. Do not use the update command in future engine-control builds without interlocks and authentication.
 
 ## Build and verification
 
