@@ -141,6 +141,15 @@ int main(void) {
 #ifdef LOADER
     tusb_init();
 #else
+    // Loader already validated the slot. Compute the checksum over flash, excluding header.
+    uint32_t size=*(volatile const uint32_t*)(SLOT+16);
+    if(size<428 || size>SLOT_SIZE-HEADER || (size&3)) {
+        set_leds(LED_ERROR);
+        for(;;) {}
+    }
+    parser.app_crc=image_crc((const uint8_t*)APP,size);
+    // Loader v1 predates a metadata block. Recognise only the published binary.
+    if(image_crc((const uint8_t*)0x08000000u,13224)==0x9812e4eeu) parser.boot_version=1;
     if(!tusb_init()) {
         set_leds(LED_ERROR);
         for(;;) {}

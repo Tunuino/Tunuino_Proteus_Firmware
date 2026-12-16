@@ -1,9 +1,9 @@
-# Tunuino Proteus 0.7 — USB bench bootloader v1 and firmware 0.1.2
+# Tunuino Proteus 0.7 — USB bench bootloader v1 and firmware 0.1.3
 
 Bench development only, STM32F427ZG and 8 MHz HSE. No engine control. Use an isolated board without loads. This changes the flash layout. Never install on a running vehicle. A verified full backup and independent ROM DFU recovery are prerequisites. Hardware testing is pending.
 
 * First installation: only Proteus-F427-v07-first-install.hex combines loader and application. The two ELF and raw component files are for debugging. Do not write app.bin at flash base.
-* Updates: Tunuino-Proteus-0.1.2.firmware is a Tunuino-specific container, incompatible with MaxxECU files. Tunuino 0.1.24 supports normal identification, not this new updater.
+* Updates: Tunuino-Proteus-0.1.3.firmware is a Tunuino-specific container, incompatible with MaxxECU files. Tunuino 0.1.34 supports normal identification, not this new updater.
 * Sectors 0–1 hold the loader (32 KiB). Sectors 2–4 hold a 512-byte header and up to 97792 bytes of application. The USB loader has no erase operations beyond sector 4. The first-install programmer must avoid mass erase. This does not certify existing calibrations for use with this firmware.
 * The application returns its UID and version via TUNUINO? on CAFE:4001. A framed TUNUINO:BOOT request resets into CAFE:4002 via a one-shot RAM flag. No valid image also selects the loader. USB IDs are for bench use only.
 * In boot mode, send ASCII TNINFO000001 to identify. TNUPDATE followed by little-endian uint32 package size requests staging. Wait for SEND then transfer the package. Wait for READY. Only TNCOMMIT followed by the four CRC bytes from offset 20 initiates programming. Idle timeout before commit is 10 seconds. Success resets the board. Recheck identity after reconnect. CRC32 detects corruption, not authenticity. Use only locally trusted images on an isolated USB connection.
@@ -29,3 +29,13 @@ Hardware reference: https://github.com/Tunuino/proteus/tree/383558bf7ca1c53ad8bb
 Use the [MTune engine settings](https://www.maxxecu.com/webhelp/settings-configuration-engine_settings.html) as the functional reference for the independent Tunuino configuration model. [MaxxECU RACE](https://www.maxxecu.com/products/race/) uses a Cortex-M3 plus auxiliary processors. No binary, memory layout, timing performance or peripheral equivalence is assumed for the Proteus Cortex-M4.
 
 The config directory is tested separately and excluded from the USB image. The piston model uses a half-open cycle interval to avoid duplicate events at zero and the end of the cycle. Twelve cylinders is the current Tunuino editor limit. Rotary geometry remains unverified. These checks cover configuration consistency only. Nothing here drives the engine or changes ECU memory.
+
+## Read-only firmware details
+
+Identity bytes 16–19 contain TN01 when the TNINFO01 query is supported.
+Both use the existing length and CRC framing. The 32-byte details body has
+TNINFO01 at 0, big-endian CRC32 of the padded application in flash at 8,
+loader version at 12 (0 unknown, 1 recognised by length and CRC),
+key provisioning at 13 (0 unsupported), feature bits at 14 (bit 0 USB
+identity, bit 1 USB boot request), five reserved bytes and the 12-byte UID.
+CRC is diagnostic only and does not authenticate firmware.
