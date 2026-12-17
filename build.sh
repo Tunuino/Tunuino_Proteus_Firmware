@@ -8,6 +8,7 @@ fetch() {
     mv "deps/$1.tmp" "deps/$1"
   fi
 }
+fetch crypto B-Con/crypto-algorithms cfbde48414baacf51fc7c74f275190881f037d32
 fetch tinyusb hathach/tinyusb 86ad6e56c1700e85f1c5678607a762cfe3aa2f47
 fetch stm STMicroelectronics/cmsis-device-f4 5f41fb29d22773896c780052bf61e47fc924d524
 fetch core ARM-software/CMSIS_5 2b7495b8535bdcb306dac29b9ded4cfb679d7e5c
@@ -26,7 +27,7 @@ arm-none-eabi-size "$base.elf"
 arm-none-eabi-objcopy -O binary "$base.elf" "$base.bin"
 }
 compile boot 0x08000000 32768 -DLOADER boot/loader.c boot/package.c
-compile app 0x08008200 97792 boot/package.c -Inotes notes/*.c
+compile app 0x08008200 97792 boot/package.c -Inotes notes/*.c -Ideps/crypto deps/crypto/sha256.c
 cc -std=c11 -Wall -Wextra -Werror -fPIC -shared boot/package.c -o package.so
 python3 tools/package.py
 arm-none-eabi-objcopy -I binary -O ihex --change-addresses 0x08000000 out/Proteus-F427-v07-first-install.bin out/Proteus-F427-v07-first-install.hex

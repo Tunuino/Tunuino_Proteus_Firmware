@@ -14,7 +14,7 @@ def feed(data):
             replies.append(response.raw)
     return replies
 request=frame(b"TUNUINO?")
-body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,4])+b'TN01'+uid
+body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,5])+b'TN01'+uid
 expected=frame(body)
 for i in range(len(request)):
     bad=bytearray(request)
@@ -29,18 +29,27 @@ subprocess.run(["./test-status"],check=True)
 
 info=frame(b"TNINFO01")
 assert not feed(info[:-1]+bytes([info[-1]^1]))
-assert feed(info+request)==[frame(b"TNINFO01"+bytes(6)+bytes([7])+bytes(5)+uid),expected]
+assert feed(info+request)==[frame(b"TNINFO01"+bytes(6)+bytes([15])+bytes(5)+uid),expected]
 print("PASS: metadata framing, integrity and legacy request recovery")
 
-subprocess.run(["cc","-Wall","-Wextra","-Werror","-fPIC","-shared","-Inotes","-Iboot","notes/notes.c","tests/notes.c","boot/package.c","-o","notes.so"],check=True)
+import urllib.request, hmac
+for filename in ('sha256.c','sha256.h'):
+    urllib.request.urlretrieve('https://raw.githubusercontent.com/B-Con/crypto-algorithms/cfbde48414baacf51fc7c74f275190881f037d32/'+filename,filename)
+subprocess.run(["cc","-Wall","-Wextra","-Werror","-fPIC","-shared","-I.","sha256.c","-Inotes","-Iboot","notes/notes.c","tests/notes.c","boot/package.c","-o","notes.so"],check=True)
 notes=c.CDLL(str(pathlib.Path("notes.so").resolve()))
 notes.setup()
+tick=0
+def exchange(data):
+    global tick
+    out=c.create_string_buffer(2062)
+    for b in data:
+        tick+=1
+        result=notes.note_feed(b,tick//20,uid,out)
+    return result,out
 def note(seq=None,text=b'',serial=uid,bad=False,fail=False):
     data=frame((b'TNREAD01' if seq is None else b'TNWRITE1')+serial+struct.pack('<I',seq or 0)+text.ljust(2032,b'\0'))
     if bad: data=data[:-1]+bytes([data[-1]^1])
-    out=c.create_string_buffer(2062)
-    for i,b in enumerate(data):
-        result=notes.note_feed(b,i,uid,out)
+    result,out=exchange(data)
     if bad or serial!=uid:
         assert result==-1
         return
@@ -68,3 +77,39 @@ assert note(271)==(272,b'')
 notes.foreign()
 note(272,b'forbidden',fail=True)
 print('PASS: notes UTF-8, UID, stale edit, CRC, interrupted write, rotations, clear and foreign data')
+
+notes.setup()
+key=bytes(range(32))
+def policy(cmd=b'TNLOCK01',seq=0,payload=b'',fail=False):
+    data=frame(cmd+uid+struct.pack('<I',seq)+payload.ljust(2032,b'\0'))
+    result,out=exchange(data)
+    assert result==2 and frame(out.raw[2:-4])==out.raw and key not in out.raw
+    assert out.raw[2:10]==(b'TNERROR1' if fail else b'TNPOLI01')
+    return out.raw[2:-4]
+assert note(0,b'private')==(1,b'private')
+config=b'\1\4'+bytes(16)+b'name'.ljust(64,b'\0')+b'contact'.ljust(128,b'\0')+key
+assert policy(b'TNSETL01',0,config)[234]==1
+notes.note_reset()
+note(fail=True)
+note(1,b'blocked',fail=True)
+policy(b'TNSETL01',1,fail=True)
+policy(b'TNMASK01',1,fail=True)
+policy(b'TNAUTH01',1,bytes(32),True)
+challenge=policy()[235:251]
+proof=hmac.digest(key,challenge+b'TNAUTH01'+uid+struct.pack('<I',1),'sha256')
+assert policy(b'TNAUTH01',1,proof)[234]==1
+assert note()==(1,b'private')
+notes.note_reset()
+policy()
+policy(b'TNAUTH01',1,proof,True)
+challenge=policy()[235:251]
+policy(b'TNAUTH01',1,hmac.digest(key,challenge+b'TNAUTH01'+uid+struct.pack('<I',1),'sha256'))
+policy(b'TNMASK01',1,b'\0\3')
+policy(b'TNSETL01',1,fail=True)
+policy(b'TNSETL01',2)
+notes.note_reset()
+assert policy()[24]==0 and note()==(1,b'private')
+notes.unknown_policy()
+policy(fail=True)
+note(fail=True)
+print('PASS: password, reset, replay, protected notes, revisions, removal, foreign sectors')

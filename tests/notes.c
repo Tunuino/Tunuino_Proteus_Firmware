@@ -1,6 +1,6 @@
 #include "notes.h"
 #include <string.h>
-static note_t banks[2][COUNT];
+static note_t banks[4][COUNT];
 int interrupted;
 const note_t *note_bank(unsigned bank) { return banks[bank]; }
 int note_program(unsigned bank,unsigned slot,const note_t *entry,int erase) {
@@ -10,3 +10,6 @@ int note_program(unsigned bank,unsigned slot,const note_t *entry,int erase) {
 }
 void setup(void) { memset(banks,255,sizeof banks); }
 void foreign(void) { banks[1][12].magic=0; }
+
+int challenge(uint8_t *dst) { static unsigned char n; memset(dst,++n,16); return 1; }
+void unknown_policy(void) { banks[3][0].magic=0; }

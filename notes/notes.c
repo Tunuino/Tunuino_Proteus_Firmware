@@ -15,11 +15,11 @@ static int valid(const note_t *p) {
         && p->crc==image_crc((const uint8_t*)p,offsetof(note_t,crc));
 }
 
-static int notes(uint8_t *body,int write) {
+static int journal(uint8_t *body,int write,unsigned offset) {
     unsigned next[2]={0}, active=0;
     const note_t *last=NULL;
     for(unsigned bank=0;bank<2;bank++) {
-        const note_t *base=note_bank(bank);
+        const note_t *base=note_bank(bank+offset);
         for(unsigned i=0;i<COUNT;i++) {
             const note_t *p=base+i;
             if(blank(p)) continue;
@@ -43,8 +43,8 @@ static int notes(uint8_t *body,int write) {
             note_t n={.magic=MAGIC,.seq=seq+1,.valid=VALID};
             memcpy(n.text,text,TEXT_SIZE);
             n.crc=image_crc((const uint8_t*)&n,offsetof(note_t,crc));
-            if(!note_program(active,slot,&n,erase)) return 0;
-            last=note_bank(active)+slot;
+            if(!note_program(active+offset,slot,&n,erase)) return 0;
+            last=note_bank(active+offset)+slot;
             if(!valid(last) || memcmp(last,&n,sizeof n)) return 0;
             seq=last->seq;
         }
@@ -58,12 +58,74 @@ static int notes(uint8_t *body,int write) {
 static uint8_t packet[NOTE_PACKET];
 static unsigned have;
 static uint32_t last_byte;
-void note_reset(void) { have=0; }
+#include "sha256.h"
+int challenge(uint8_t *);
+static uint8_t policy[NOTE_BODY],nonce[16];
+static int unlocked,issued;
+void note_reset(void) { have=issued=unlocked=0; }
+static int proof(const uint8_t *body) {
+    if(!issued) return 0;
+    issued=0;
+    uint8_t pad[64]={0},mac[32];
+    memcpy(pad,policy+234,32);
+    for(unsigned i=0;i<64;i++) pad[i]^=0x36;
+    SHA256_CTX ctx;
+    sha256_init(&ctx);
+    sha256_update(&ctx,pad,64);
+    sha256_update(&ctx,nonce,16);
+    sha256_update(&ctx,body,24);
+    sha256_final(&ctx,mac);
+    for(unsigned i=0;i<64;i++) pad[i]^=0x36^0x5c;
+    sha256_init(&ctx);
+    sha256_update(&ctx,pad,64);
+    sha256_update(&ctx,mac,32);
+    sha256_final(&ctx,mac);
+    volatile unsigned diff=0;
+    for(unsigned i=0;i<32;i++) diff|=mac[i]^body[24+i];
+    return diff==0;
+}
+static int access_request(uint8_t *b) {
+    if(!journal(policy,0,2)) { unlocked=0; return 0; }
+    int active=policy[24];
+    if(!memcmp(b,"TNREAD01",8) || !memcmp(b,"TNWRITE1",8)) {
+        if(active && (policy[25]&4) && !unlocked) return 0;
+        return journal(b,b[2]=='W',0)?1:0;
+    }
+    if(!memcmp(b,"TNAUTH01",8)) {
+        if(!active || memcmp(b+20,policy+20,4) || !proof(b)) return 0;
+        unlocked=1;
+    } else if(!memcmp(b,"TNSETL01",8)) {
+        if((active && !unlocked) || b[24]>1 || b[25]>7) return 0;
+        if(!b[24]) memset(b+24,0,NOTE_BODY-24);
+        else {
+            if(!b[42] || !b[106] || b[105] || b[233] || !memcmp(b+234,(uint8_t[32]){0},32)) return 0;
+            memset(b+266,0,NOTE_BODY-266);
+        }
+        if(!journal(b,1,2)) return 0;
+        memcpy(policy,b,NOTE_BODY);
+        unlocked=b[24];
+    } else if(!memcmp(b,"TNMASK01",8)) {
+        if(!active || !unlocked || b[25]>7 || memcmp(b+20,policy+20,4)) return 0;
+        policy[25]=b[25];
+        if(!journal(policy,1,2)) return 0;
+    } else if(memcmp(b,"TNLOCK01",8)) return 0;
+    memset(b+20,0,NOTE_BODY-20);
+    memcpy(b+20,policy+20,234-20);
+    b[234]=unlocked;
+    issued=0;
+    if(policy[24] && !unlocked) {
+        if(!challenge(nonce)) return 0;
+        memcpy(b+235,nonce,16);
+        issued=1;
+    }
+    return 2;
+}
 static uint32_t get_be(const uint8_t *p) {
     return ((uint32_t)p[0]<<24)|((uint32_t)p[1]<<16)|((uint32_t)p[2]<<8)|p[3];
 }
 // 0: pass to legacy parser, 1: consuming, 2: complete, -1: invalid.
 int note_feed(uint8_t b,uint32_t now,const uint8_t *uid,uint8_t *out) {
+    if(now-last_byte>20000u) note_reset();
     if(have && now-last_byte>750u) have=0;
     if(!have && b!=(NOTE_BODY>>8)) return 0;
     if(have==1 && b!=(NOTE_BODY&255)) { have=0; return 0; }
@@ -74,12 +136,10 @@ int note_feed(uint8_t b,uint32_t now,const uint8_t *uid,uint8_t *out) {
     if(have<NOTE_PACKET) return 1;
     have=0;
     uint8_t *body=packet+2;
-    int write=!memcmp(body,"TNWRITE1",8);
-    if((!write && memcmp(body,"TNREAD01",8)) || memcmp(body+8,uid,12)
-        || get_be(body+NOTE_BODY)!=image_crc(body,NOTE_BODY)) return -1;
-    int ok=notes(body,write);
+    if(memcmp(body+8,uid,12) || get_be(body+NOTE_BODY)!=image_crc(body,NOTE_BODY)) return -1;
+    int ok=access_request(body);
     if(!ok) memset(body+20,0,NOTE_BODY-20);
-    memcpy(body,ok?"TNNOTE01":"TNERROR1",8);
+    memcpy(body,ok==2?"TNPOLI01":ok?"TNNOTE01":"TNERROR1",8);
     uint32_t crc=image_crc(body,NOTE_BODY);
     for(unsigned i=0;i<4;i++) body[NOTE_BODY+i]=(uint8_t)(crc>>(24-8*i));
     memcpy(out,packet,NOTE_PACKET);

@@ -35,6 +35,10 @@ static char serial[25];
 #ifndef LOADER
 #include "status.h"
 #include "notes.h"
+void tud_cdc_line_state_cb(uint8_t itf,bool dtr,bool rts) {
+    (void)itf; (void)rts;
+    if(!dtr) { note_reset(); }
+}
 static indicators_t indicators;
 static void set_leds(uint32_t on) {
     GPIOE->BSRR=((LED_MASK & ~on)<<16) | (LED_MASK & on);

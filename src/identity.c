@@ -33,14 +33,14 @@ int identity_feed(parser_t *s,uint8_t byte,const uint8_t uid[12],uint8_t out[RES
     body[9]=1; // Proteus
     body[10]=1; // F427
     body[12]=7; // PCB 0.7
-    body[14]=1; body[15]=4; // firmware 0.1.4
+    body[14]=1; body[15]=5; // firmware 0.1.5
     memcpy(body+16,"TN01",4); // advertises optional query
     if(details) {
         memcpy(body,"TNINFO01",8);
         for(unsigned i=0;i<4;i++) body[8+i]=(uint8_t)(s->app_crc>>(24-8*i));
         body[12]=s->boot_version; // zero if unrecognised
         body[13]=0; // no key provisioning in this build
-        body[14]=7; // USB identity, USB boot request and Tune notes
+        body[14]=15; // USB identity, USB boot request , Tune notes and page lock
         memset(body+15,0,5);
     }
     memcpy(body+20,uid,12);
