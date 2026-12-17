@@ -125,3 +125,6 @@ subprocess.run(["./test-lean"],check=True)
 
 subprocess.run(["cc","-Wall","-Wextra","-Werror","-std=c11","config/egt.c","tests/egt.c","-o","test-egt"],check=True)
 subprocess.run(["./test-egt"],check=True)
+
+subprocess.run(["cc","-Wall","-Wextra","-Werror","-std=c11","config/warnings.c","config/egt.c","tests/warnings.c","-o","test-warnings"],check=True)
+subprocess.run(["./test-warnings"],check=True)

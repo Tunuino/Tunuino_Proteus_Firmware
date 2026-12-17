@@ -71,3 +71,7 @@ config/lean_cut.c is a host simulation excluded from app.bin. No live engine pro
 ## Proteus F4 EGT capability
 
 Native EGT power cut is unavailable. External analog amplifiers are separate warning sources. The isolated config/egt.c model requires a caller-supplied transfer curve in ascending millivolts and tenths of a degree Celsius. Supply the actual amplifier specification and validity status, including sensor faults. No default calibration or channel assignment is provided. Out-of-range samples, missing curves and invalid readings cannot produce a valid peak for that source. This helper has no ADC, CAN, USB, warning or output driver and is excluded from app.bin.
+
+## Warning levels
+
+Bench only, no physical warning light. TNWN0001 contains seven signed little-endian 32-bit thresholds in order: RPM, tenths of kPa, tenths of °C (coolant), thousandths of lambda deviation, tenths of injector duty %, whole °C (exhaust), hundredths of volts. Samples use those units except external calibrated EGT readings in tenths of °C. Validity bits correspond to channel indices; EGT validity comes from the external readings. Use strict exceedance. Lambda requires a valid positive target, MAP above 90 kPa and RPM above 1200. EGT requires running state. The lamp request is the OR of current warnings. Missing data does not establish safe operation.
