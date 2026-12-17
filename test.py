@@ -122,3 +122,6 @@ subprocess.run(["./test-boost"],check=True)
 
 subprocess.run(["cc","-Wall","-Wextra","-Werror","-std=c11","config/lean_cut.c","tests/lean_cut.c","-o","test-lean"],check=True)
 subprocess.run(["./test-lean"],check=True)
+
+subprocess.run(["cc","-Wall","-Wextra","-Werror","-std=c11","config/egt.c","tests/egt.c","-o","test-egt"],check=True)
+subprocess.run(["./test-egt"],check=True)

@@ -67,3 +67,7 @@ config/boost_cut.c is a host simulation, compiled separately for Cortex-M4. No U
 ## Lean power cut bench model
 
 config/lean_cut.c is a host simulation excluded from app.bin. No live engine protection. Decode TNLC0001 (13 signed little-endian 32-bit fields in lean_cut.h order). Use tenths of kPa and TPS percent, whole RPM, thousandths of lambda and elapsed milliseconds. Start with zeroed state per calibration. Supply synthetic target lambda in table mode. Connected and valid masks use one bit per simulated sensor slot. Discard results on false. The bench assumes strict thresholds and independent continuous timers, with both delays measured from onset. An unavailable channel loses its timer. Release requires the qualifying event to end, all connected readings to be available, and either TPS below the fixed threshold or the configured drop in percentage points since the first simulated cut. These assumptions have not been verified against a physical controller.
+
+## Proteus F4 EGT capability
+
+Native EGT power cut is unavailable. External analog amplifiers are separate warning sources. The isolated config/egt.c model requires a caller-supplied transfer curve in ascending millivolts and tenths of a degree Celsius. Supply the actual amplifier specification and validity status, including sensor faults. No default calibration or channel assignment is provided. Out-of-range samples, missing curves and invalid readings cannot produce a valid peak for that source. This helper has no ADC, CAN, USB, warning or output driver and is excluded from app.bin.
