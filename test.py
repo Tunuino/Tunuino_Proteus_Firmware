@@ -119,3 +119,6 @@ subprocess.run(["./test-rev"],check=True)
 
 subprocess.run(["cc","-Wall","-Wextra","-Werror","-std=c11","config/boost_cut.c","tests/boost_cut.c","-o","test-boost"],check=True)
 subprocess.run(["./test-boost"],check=True)
+
+subprocess.run(["cc","-Wall","-Wextra","-Werror","-std=c11","config/lean_cut.c","tests/lean_cut.c","-o","test-lean"],check=True)
+subprocess.run(["./test-lean"],check=True)

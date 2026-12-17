@@ -28,6 +28,7 @@ arm-none-eabi-objcopy -O binary "$base.elf" "$base.bin"
 }
 arm-none-eabi-gcc -std=c11 -mcpu=cortex-m4 -mthumb -Wall -Wextra -Werror -c config/rev_limit.c -o /tmp/rev_limit.o
 arm-none-eabi-gcc -std=c11 -mcpu=cortex-m4 -mthumb -Wall -Wextra -Werror -c config/boost_cut.c -o /tmp/boost_cut.o
+arm-none-eabi-gcc -std=c11 -mcpu=cortex-m4 -mthumb -Wall -Wextra -Werror -c config/lean_cut.c -o /tmp/lean_cut.o
 compile boot 0x08000000 32768 -DLOADER boot/loader.c boot/package.c
 compile app 0x08008200 97792 boot/package.c -Inotes notes/*.c -Ideps/crypto deps/crypto/sha256.c
 cc -std=c11 -Wall -Wextra -Werror -fPIC -shared boot/package.c -o package.so
