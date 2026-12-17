@@ -116,3 +116,6 @@ print('PASS: password, reset, replay, protected notes, revisions, removal, forei
 
 subprocess.run(["cc","-Wall","-Wextra","-Werror","-std=c11","config/rev_limit.c","tests/rev_limit.c","-o","test-rev"],check=True)
 subprocess.run(["./test-rev"],check=True)
+
+subprocess.run(["cc","-Wall","-Wextra","-Werror","-std=c11","config/boost_cut.c","tests/boost_cut.c","-o","test-boost"],check=True)
+subprocess.run(["./test-boost"],check=True)
