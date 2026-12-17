@@ -113,3 +113,6 @@ notes.unknown_policy()
 policy(fail=True)
 note(fail=True)
 print('PASS: password, reset, replay, protected notes, revisions, removal, foreign sectors')
+
+subprocess.run(["cc","-Wall","-Wextra","-Werror","-std=c11","config/rev_limit.c","tests/rev_limit.c","-o","test-rev"],check=True)
+subprocess.run(["./test-rev"],check=True)
