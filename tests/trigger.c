@@ -56,11 +56,13 @@ static void check_wheels(void) {
         trigger_tick(&d,600000);
         assert(!d.report.sync && d.report.fault==TR_TIMEOUT);
     }
-    cfg.home=D2;
+    cfg.home=D1;
     assert(!trigger_setup(&d,cfg));
     puts("PASS: trigger manufacturer profiles, cross rejection and timeout");
 }
+#include "patterns.inc"
 int main(void) {
+    check_all();
     check_wheels();
     decoder d;
     trig_settings cfg=proteus_default_trigger();

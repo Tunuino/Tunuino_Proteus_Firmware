@@ -78,7 +78,99 @@ def read_calibration(port):
 SOURCES = ("OFF", "D1", "D2", "D3", "D4", "D5", "D6", "VR1", "VR2")
 
 
-PATTERNS = {"GM_7X":5,"SUBARU_EZ30":12,"36_2_2_2":23,"ROVER_K":26,"DODGE_NEON_2003_CRANK":32,"HONDA_K_CRANK_12_1":46,"NISSAN_HR":84,"HONDA_J30A2_24_1_1":87,"JEEP_EVD_36_2_2":92,"SUZUKI_36_2_2":100}
+PATTERNS = {
+    "FORD_ASPIRE": 1,
+    "DODGE_NEON_1995": 2,
+    "MAZDA_MIATA_NA": 3,
+    "VVT_FORD_COYOTE": 4,
+    "GM_7X": 5,
+    "DAIHATSU_3_CYL": 6,
+    "MAZDA_SOHC_4": 7,
+    "MERCEDES_2_SEGMENT": 10,
+    "SUBARU_EZ30": 12,
+    "VVT_MAZDA_SKYACTIV": 13,
+    "DODGE_NEON_2003_CAM": 14,
+    "MAZDA_DOHC_1_4": 15,
+    "ONE_PLUS_ONE": 16,
+    "DODGE_RAM": 19,
+    "BENELLI_TRE": 21,
+    "DODGE_STRATUS": 22,
+    "36_2_2_2": 23,
+    "NISSAN_SR20VE": 24,
+    "ROVER_K": 26,
+    "GM_24x_5": 27,
+    "HONDA_CBR_600": 28,
+    "NISSAN_K11": 29,
+    "CHRYSLER_NGC_36_2_2": 30,
+    "3_1_CAM": 31,
+    "DODGE_NEON_2003_CRANK": 32,
+    "MIATA_VVT": 33,
+    "MITSU_4G63_CAM": 34,
+    "SUBARU_7_6": 36,
+    "JEEP_18_2_2_2": 37,
+    "12_TOOTH_CRANK": 38,
+    "FORD_TFI_PIP_6": 39,
+    "JEEP_4_CYL": 40,
+    "FIAT_IAW_P8": 41,
+    "FORD_ST170": 42,
+    "VVT_MIATA_NB": 43,
+    "RENIX_44_2_2": 44,
+    "RENIX_66_2_2_2": 45,
+    "HONDA_K_CRANK_12_1": 46,
+    "VVT_BOSCH_QUICK_START": 47,
+    "SUBARU_SVX": 49,
+    "SUZUKI_K6A": 50,
+    "VVT_SUBARU_7_WITHOUT_6": 51,
+    "NISSAN_MR18_CAM_VVT": 52,
+    "TRI_TACH": 53,
+    "GM_60_2_2_2": 54,
+    "SKODA_FAVORIT": 55,
+    "VVT_BARRA_3_PLUS_1": 56,
+    "KAWA_KX450F": 57,
+    "NISSAN_VQ35": 58,
+    "VVT_NISSAN_VQ35": 59,
+    "NISSAN_VQ30": 60,
+    "NISSAN_QR25": 61,
+    "VVT_MITSUBISHI_3A92": 62,
+    "SUBARU_SVX_CRANK_1": 63,
+    "SUBARU_SVX_CAM_VVT": 64,
+    "FORD_TFI_PIP_8": 65,
+    "SUZUKI_G13B": 66,
+    "HONDA_K_CAM_4_1": 67,
+    "NISSAN_MR18_CRANK": 68,
+    "36_2_1": 70,
+    "36_2_1_1": 71,
+    "3_TOOTH_CRANK": 72,
+    "GM_24x_3": 74,
+    "60_2_2_F3R": 75,
+    "MITSU_4G63_CRANK": 76,
+    "60DEG_TOOTH": 77,
+    "VVT_MITSUBISHI_4G69": 78,
+    "VVT_MITSU_6G72": 79,
+    "6_TOOTH_CRANK": 80,
+    "DAIHATSU_4_CYL": 81,
+    "VVT_MAZDA_L": 82,
+    "NISSAN_HR": 84,
+    "ARCTIC_CAT": 85,
+    "NISSAN_HR_CAM_IN": 86,
+    "HONDA_J30A2_24_1_1": 87,
+    "CHRYSLER_PHASER_v8": 90,
+    "TOYOTA_3_TOOTH_UZ": 91,
+    "JEEP_EVD_36_2_2": 92,
+    "JEEPRENIX_66_2_2_2": 93,
+    "SUBARU_7_6_CRANK": 94,
+    "SUZUKI_G16B": 95,
+    "VIPER_V10_CRANK": 96,
+    "VVT_MITSUBISHI_6G75": 97,
+    "BMW_VANOS_RELUCTOR": 98,
+    "GM_LT1_OPTISPARK_8": 99,
+    "SUZUKI_36_2_2": 100,
+    "NISSAN_VK56DE": 101,
+    "NISSAN_VK56DE_CAM": 102,
+    "CHRYSLER_PHASER_v6": 103,
+}
+DUAL = {1, 3, 15, 16, 19, 31, 36, 37, 40, 49, 54, 63, 64}
+OPTIONAL_HOME = {2, 5, 10, 12, 21, 23, 26, 27, 32, 33, 38, 44, 45, 46, 53, 55, 57, 58, 61, 62, 68, 70, 71, 72, 74, 75, 76, 77, 80, 84, 87, 92, 93, 94, 96, 100, 101}
 
 def trigger_status(port, args):
     if args.trigger:
@@ -111,8 +203,13 @@ if __name__ == "__main__":
     parser.add_argument("--home-falling", action="store_true")
     args = parser.parse_args()
     if args.pattern:
-        if args.trigger=="OFF" or args.teeth or args.missing or args.home!="OFF" or args.cam_wheel or args.falling or args.home_falling:
-            parser.error("Patterns require a rising primary input alone")
+        if args.trigger=="OFF" or args.teeth or args.missing or args.cam_wheel or args.falling or args.home_falling:
+            parser.error("Profile defines wheel and edge polarity")
+        ident = PATTERNS[args.pattern]
+        if args.home == "OFF" and ident in DUAL:
+            parser.error("This pattern requires --home for its second signal")
+        if args.home != "OFF" and (ident not in DUAL | OPTIONAL_HOME or args.home == (args.trigger or "D1")):
+            parser.error("Invalid secondary input")
         args.teeth, args.missing = PATTERNS[args.pattern], 255
     elif args.missing==255:
         parser.error("Use --pattern")
@@ -120,8 +217,8 @@ if __name__ == "__main__":
         args.trigger="D1"
     with serial.Serial(args.port, 115200, timeout=2, write_timeout=2) as device:
         version, uid, counters = inspect(device)
-        if args.pattern and tuple(map(int,version.split("."))) < (0,1,11):
-            parser.error("Patterns require 0.1.11 or later")
+        if args.pattern and tuple(map(int,version.split("."))) < (0,1,12):
+            parser.error("Patterns require 0.1.12 or later")
         print("Proteus F427 v0.7", version, uid)
         if tuple(map(int, version.split("."))) >= (0,1,8):
             print("Snapshot ms, raw ADC counts, logic levels and barometer:", read_inputs(device))

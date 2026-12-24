@@ -6,7 +6,7 @@ static const unsigned lines[]={0,6,11,12,14,13,15,7,8};
 static decoder dec;
 static volatile uint32_t mask,home_bit,head,tail;
 static volatile uint8_t fault;
-static volatile struct { uint32_t at; bool home; } queue[128];
+static volatile struct { uint32_t at; bool home,falling; } queue[128];
 
 static void irq(void) {
     uint32_t t=TIM2->CNT;
@@ -21,6 +21,7 @@ static void irq(void) {
     }
     queue[head].at=t;
     queue[head].home=(bits&home_bit)!=0;
+    queue[head].falling=(((bits&(1u<<6))?GPIOC:GPIOE)->IDR&bits)==0;
     __DMB();
     head=next;
 }
@@ -63,6 +64,13 @@ bool capture_configure(trig_settings cfg) {
     dec=next;
     home_bit=route(cfg.home,cfg.home_falling);
     mask=home_bit|route(cfg.crank,cfg.falling);
+    unsigned mode=pattern_edges(cfg);
+    if(mode){
+        uint32_t selected=mode==3?mask:mask&~home_bit;
+        if(mode==2) selected=mask;
+        if(mode&2) EXTI->FTSR|=selected;
+        if(mode==2) EXTI->RTSR&=~selected;
+    }
     EXTI->PR=mask;
     EXTI->IMR|=mask;
     __set_PRIMASK(saved);
@@ -73,9 +81,9 @@ const trig_report *capture_poll(void) {
     for(unsigned i=0;i<128 && tail!=head && !fault;i++) {
         __DMB();
         uint32_t t=queue[tail].at;
-        bool home=queue[tail].home;
+        bool home=queue[tail].home,falling=queue[tail].falling;
         tail=(tail+1)&127;
-        trigger_edge(&dec,t,home);
+        trigger_sample(&dec,t,home,falling);
     }
     uint32_t now=TIM2->CNT;
     if(fault) {

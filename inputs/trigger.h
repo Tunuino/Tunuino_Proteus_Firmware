@@ -21,12 +21,15 @@ typedef struct {
     trig_settings cfg;
     trig_report report;
     uint32_t last,normal,marker,home_time;
-    uint32_t intervals[32],sum;
+    uint32_t intervals[60],sum;
+    uint8_t kinds[60];
     unsigned regular,slots,home_slots,home_offset;
     bool seen,candidate,home_seen,home_pending;
 } decoder;
 bool trigger_setup(decoder *d,trig_settings cfg);
 void trigger_edge(decoder *d,uint32_t now,bool home);
+unsigned pattern_edges(trig_settings cfg);
+void trigger_sample(decoder *d,uint32_t now,bool home,bool falling);
 void trigger_tick(decoder *d,uint32_t now);
 void trigger_drop(decoder *d,enum trig_fault reason);
 void capture_init(void);
