@@ -79,6 +79,17 @@ SOURCES = ("OFF", "D1", "D2", "D3", "D4", "D5", "D6", "VR1", "VR2")
 
 
 PATTERNS = {
+    "SINGLE_360": 110,
+    "SINGLE_720": 111,
+    "POLARIS_6_1": 112,
+    "PLUS_3_BEFORE": 113,
+    "PLUS_4_BEFORE": 114,
+    "PLUS_4_AFTER": 115,
+    "PLUS_6_AFTER": 116,
+    "PLUS_8_BEFORE": 117,
+    "PLUS_8_AFTER": 118,
+    "PLUS_36_BEFORE": 119,
+    "PLUS_36_AFTER": 120,
     "FORD_ASPIRE": 1,
     "DODGE_NEON_1995": 2,
     "MAZDA_MIATA_NA": 3,
@@ -170,13 +181,33 @@ PATTERNS = {
     "CHRYSLER_PHASER_v6": 103,
 }
 DUAL = {1, 3, 15, 16, 19, 31, 36, 37, 40, 49, 54, 63, 64}
-OPTIONAL_HOME = {2, 5, 10, 12, 21, 23, 26, 27, 32, 33, 38, 44, 45, 46, 53, 55, 57, 58, 61, 62, 68, 70, 71, 72, 74, 75, 76, 77, 80, 84, 87, 92, 93, 94, 96, 100, 101}
+OPTIONAL_HOME = {110, 112, *range(113,121), 2, 5, 10, 12, 21, 23, 26, 27, 32, 33, 38, 44, 45, 46, 53, 55, 57, 58, 61, 62, 68, 70, 71, 72, 74, 75, 76, 77, 80, 84, 87, 92, 93, 94, 96, 100, 101}
+
+def angle10(value):
+    from decimal import Decimal
+    angle = Decimal(value)*10
+    if not angle.is_finite() or not 0 <= angle < 7200 or angle != int(angle):
+        raise ValueError("Expected 0.0 to 719.9 degrees in 0.1 degree increments")
+    return int(angle)
+
+def tdc_status(port,offset,flip):
+    cmd=b"TNTD"+struct.pack(">HBB",offset,flip,0)
+    data=query(port,cmd)
+    if data[:8]!=cmd or data[8]>2:
+        raise ValueError("Invalid TDC reply")
+    if not data[8]:
+        return "No synchronized reference"
+    angle,raw,rpm,edges,homes=struct.unpack(">5I",data[12:])
+    return dict(last_edge_deg_ATDC=angle/10,reference_deg=raw/10,
+                span_deg=data[8]*360,rpm=rpm,primary=edges,secondary=homes)
 
 def trigger_status(port, args):
     if args.trigger:
         code = SOURCES.index(args.trigger) | (64 if args.cam_wheel else 0) | (128 if args.falling else 0)
         home = SOURCES.index(args.home) | (128 if args.home_falling else 0)
         cmd = b"TNTR" + bytes([code, home, args.teeth, args.missing])
+        if getattr(args,"extra_angle",None) is not None:
+            cmd = b"TNEX" + struct.pack(">BBH",code | home<<4,args.teeth,args.extra_angle)
         ack = query(port, cmd)
         if ack[:8] != cmd or ack[8] != 1:
             raise ValueError("Unsupported trigger selection")
@@ -201,7 +232,14 @@ if __name__ == "__main__":
     parser.add_argument("--cam-wheel", action="store_true")
     parser.add_argument("--falling", action="store_true")
     parser.add_argument("--home-falling", action="store_true")
+    parser.add_argument("--first-tooth-btdc",type=angle10)
+    parser.add_argument("--flip-cycle",action="store_true")
+    parser.add_argument("--extra-angle",type=angle10,help="Separation from adjacent regular tooth (degrees)")
     args = parser.parse_args()
+    if args.flip_cycle and args.first_tooth_btdc is None:
+        parser.error("--flip-cycle requires --first-tooth-btdc")
+    if (PATTERNS.get(args.pattern,0)>=113)!=(args.extra_angle is not None):
+        parser.error("Use --extra-angle only and always with PLUS patterns")
     if args.pattern:
         if args.trigger=="OFF" or args.teeth or args.missing or args.cam_wheel or args.falling or args.home_falling:
             parser.error("Profile defines wheel and edge polarity")
@@ -217,8 +255,8 @@ if __name__ == "__main__":
         args.trigger="D1"
     with serial.Serial(args.port, 115200, timeout=2, write_timeout=2) as device:
         version, uid, counters = inspect(device)
-        if args.pattern and tuple(map(int,version.split("."))) < (0,1,12):
-            parser.error("Patterns require 0.1.12 or later")
+        if (args.pattern or args.first_tooth_btdc is not None) and tuple(map(int,version.split("."))) < (0,1,13):
+            parser.error("Patterns and TDC require 0.1.13 or later")
         print("Proteus F427 v0.7", version, uid)
         if tuple(map(int, version.split("."))) >= (0,1,8):
             print("Snapshot ms, raw ADC counts, logic levels and barometer:", read_inputs(device))
@@ -231,4 +269,6 @@ if __name__ == "__main__":
             for _ in range(5):
                 time.sleep(.2)
                 print(trigger_status(device, args))
+                if args.first_tooth_btdc is not None:
+                    print(tdc_status(device,args.first_tooth_btdc,args.flip_cycle))
         print("Uptime ms: %d  Queries: %d  CRC errors: %d" % counters)

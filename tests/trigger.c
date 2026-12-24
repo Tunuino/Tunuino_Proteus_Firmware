@@ -61,7 +61,42 @@ static void check_wheels(void) {
     puts("PASS: trigger manufacturer profiles, cross rejection and timeout");
 }
 #include "patterns.inc"
+static void check_tdc(void){
+    decoder d;
+    const unsigned counts[]={1,1,5,4,5,5,7,9,9,37,37};
+    for(unsigned id=110;id<=120;id++){
+        trig_settings cfg={.crank=D1,.teeth=id,.missing=255};
+        unsigned n=counts[id-110],cycle=id==111?7200:3600;
+        if(id>=113){
+            assert(!trigger_setup(&d,cfg));
+            cfg.extra=3600/(n-1)/4;
+        }
+        assert(trigger_setup(&d,cfg));
+        uint32_t t=0;
+        trigger_edge(&d,0,false);
+        for(unsigned j=0;j<4;j++){
+            unsigned pos=0;
+            for(unsigned i=0;i<n;i++){
+                unsigned pitch=n>1?3600/(n-1):cycle;
+                bool before=id==113 || id==114 || id==117 || id==119;
+                pos=id<=111?cycle:id==112?(i==4?3600:(i+1)*600):
+                    before?(i==n-2?3600-cfg.extra:i==n-1?3600:(i+1)*pitch):
+                    i==0?cfg.extra:i*pitch;
+                trigger_edge(&d,t+pos*10,false);
+                if(j>=2) assert(d.report.sync && d.report.angle10==pos%cycle);
+            }
+            t+=cycle*10;
+        }
+        assert(d.report.rpm==1667 && d.report.phase==(id==111));
+        assert(tdc_position(&d.report,900,false)==cycle-900);
+        assert(tdc_position(&d.report,900,true)==2700);
+        trigger_tick(&d,t+500001);
+        assert(!d.report.sync && !d.report.angle10);
+    }
+    puts("PASS: TDC, flip, timeout and 11 additional profiles");
+}
 int main(void) {
+    check_tdc();
     check_all();
     check_wheels();
     decoder d;

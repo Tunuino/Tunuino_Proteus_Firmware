@@ -5,7 +5,7 @@
 enum source { OFF, D1,D2,D3,D4,D5,D6,VR1,VR2 };
 enum trig_fault { TR_OK,TR_CONFIG,TR_TIMEOUT,TR_INTERVAL,TR_COUNT,TR_HOME,TR_OVERFLOW,TR_AMBIGUOUS };
 typedef struct {
-    unsigned crank,home,teeth,missing;
+    unsigned crank,home,teeth,missing,extra;
     bool cam_wheel,falling,home_falling;
 } trig_settings;
 static inline trig_settings proteus_default_trigger(void) {
@@ -13,16 +13,20 @@ static inline trig_settings proteus_default_trigger(void) {
 }
 typedef struct {
     uint32_t rpm,period,losses,edges,homes,noise;
-    uint16_t tooth;
+    uint16_t tooth,angle10;
     uint8_t fault;
     bool enabled,sync,phase,monitor;
 } trig_report;
+static inline unsigned tdc_position(const trig_report *r,unsigned offset,bool flip) {
+    return (r->angle10+14400-offset+3600u*flip)%(r->phase?7200u:3600u);
+}
 typedef struct {
     trig_settings cfg;
     trig_report report;
     uint32_t last,normal,marker,home_time;
     uint32_t intervals[60],sum;
     uint8_t kinds[60];
+    uint16_t spans[37];
     unsigned regular,slots,home_slots,home_offset;
     bool seen,candidate,home_seen,home_pending;
 } decoder;

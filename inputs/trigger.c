@@ -18,9 +18,12 @@ unsigned pattern_edges(trig_settings cfg) {
     const wheel *w=cfg.missing==255?profile(cfg.teeth):0;
     return w?w->edges:0;
 }
-static bool fits(const wheel *w,unsigned i,uint32_t dt,unsigned kind,uint32_t period) {
-    if(kind!=w->steps[i].kind) return false;
-    uint64_t expected=(uint64_t)period*w->steps[i].span,actual=(uint64_t)dt*w->cycle;
+static unsigned span(const decoder *d,const wheel *w,unsigned i) {
+    return w->steps?w->steps[i].span:d->spans[i];
+}
+static bool fits(const decoder *d,const wheel *w,unsigned i,uint32_t dt,unsigned kind,uint32_t period) {
+    if(kind!=(w->steps?w->steps[i].kind:0)) return false;
+    uint64_t expected=(uint64_t)period*span(d,w,i),actual=(uint64_t)dt*w->cycle;
     return (actual>expected?actual-expected:expected-actual)*13<=expected;
 }
 static unsigned home_count(const wheel *w) {
@@ -28,7 +31,7 @@ static unsigned home_count(const wheel *w) {
 }
 static void patterned(decoder *d,const wheel *w,uint32_t dt,unsigned kind) {
     unsigned n=w->count;
-    if(d->candidate && !fits(w,d->regular,dt,kind,d->normal)){
+    if(d->candidate && !fits(d,w,d->regular,dt,kind,d->normal)){
         trigger_drop(d,(kind&1)?TR_HOME:TR_INTERVAL);return;
     }
     if(d->home_seen && ++d->home_slots>home_count(w)){
@@ -45,7 +48,7 @@ static void patterned(decoder *d,const wheel *w,uint32_t dt,unsigned kind) {
     }
     for(unsigned i=0;i<n;i++) {
         unsigned j=(d->slots+i)%n;
-        if(!fits(w,i,d->intervals[j],d->kinds[j],d->sum)) {
+        if(!fits(d,w,i,d->intervals[j],d->kinds[j],d->sum)) {
             if(d->candidate) trigger_drop(d,TR_INTERVAL);
             else d->regular=n-1;
             return;
@@ -73,6 +76,7 @@ static void pattern_input(decoder *d,const wheel *w,uint32_t now,bool home,bool 
             trigger_drop(d,TR_HOME);return;
         }
         if(d->home_seen) d->report.phase=d->report.sync=true;
+        d->home_offset=d->regular;
         d->home_seen=true;
         d->home_time=now;
         d->home_slots=0;
@@ -91,6 +95,17 @@ bool trigger_setup(decoder *d,trig_settings cfg) {
     *d=(decoder){.cfg=cfg};
     if(cfg.missing==255){
         const wheel *w=profile(cfg.teeth);
+        if(w && !w->steps){
+            unsigned pitch=3600/(w->count-1),gap=cfg.extra;
+            if(!gap || gap>=pitch || (gap>pitch/2?2*gap-pitch:pitch-2*gap)*6<pitch){
+                d->report.fault=TR_CONFIG;return false;
+            }
+            bool before=cfg.teeth==113 || cfg.teeth==114 || cfg.teeth==117 || cfg.teeth==119;
+            for(unsigned i=0;i<w->count;i++) d->spans[i]=pitch;
+            unsigned j=before?w->count-2:0;
+            d->spans[j]=before?pitch-gap:gap;
+            d->spans[j+1]=pitch-d->spans[j];
+        } else if(cfg.extra){d->report.fault=TR_CONFIG;return false;}
         if(w && cfg.crank && cfg.crank<=VR2 && cfg.home<=VR2 && cfg.home!=cfg.crank &&
            (w->optional || w->dual==!!cfg.home) && !cfg.cam_wheel && !cfg.home_falling && !cfg.falling)
             return d->report.enabled=true;
@@ -117,7 +132,10 @@ void trigger_drop(decoder *d,enum trig_fault why) {
     r.rpm=r.period=r.tooth=0;
     r.phase=r.sync=false;
     r.fault=why;
-    *d=(decoder){.cfg=d->cfg,.report=r};
+    r.angle10=0;
+    trig_settings cfg=d->cfg;
+    trigger_setup(d,cfg);
+    d->report=r;
 }
 void trigger_tick(decoder *d,uint32_t now) {
     if(!d->seen) return;
@@ -125,8 +143,8 @@ void trigger_tick(decoder *d,uint32_t now) {
     if(d->cfg.missing==255){
         if(d->candidate){
             const wheel *w=profile(d->cfg.teeth);
-            wait=2*((d->normal/w->cycle)*w->steps[d->regular].span + 
-                (d->normal%w->cycle)*w->steps[d->regular].span/w->cycle);
+            wait=2*((d->normal/w->cycle)*span(d,w,d->regular) + 
+                (d->normal%w->cycle)*span(d,w,d->regular)/w->cycle);
         }
     } else if(d->normal) wait=d->normal*(d->cfg.missing+3);
     if(wait<20000) wait=20000;
@@ -174,7 +192,7 @@ static void home_edge(decoder *d,uint32_t now) {
 void trigger_edge(decoder *d,uint32_t now,bool home) {
     trigger_sample(d,now,home,pattern_edges(d->cfg)==2);
 }
-void trigger_sample(decoder *d,uint32_t now,bool home,bool falling) {
+static void decode(decoder *d,uint32_t now,bool home,bool falling) {
     if(d->report.enabled && d->cfg.missing==255){
         pattern_input(d,profile(d->cfg.teeth),now,home,falling);return;
     }
@@ -229,4 +247,25 @@ void trigger_sample(decoder *d,uint32_t now,bool home,bool falling) {
         if(++d->slots>=n-m) {trigger_drop(d,TR_COUNT);return;}
         d->report.tooth=d->slots;
     }
+}
+
+// Position of the most recent matched edge. Zero is the reference preceding
+// Home when a separate single Home pulse establishes the cycle.
+void trigger_sample(decoder *d,uint32_t now,bool home,bool falling) {
+    decode(d,now,home,falling);
+    trig_report *r=&d->report;
+    if(!r->sync){r->angle10=0;return;}
+    unsigned pos=0;
+    if(d->cfg.missing==255){
+        const wheel *w=profile(d->cfg.teeth);
+        if(w->optional && r->phase)
+            pos=((d->home_slots+d->home_offset)/w->count)*w->cycle;
+        for(unsigned i=0;i<r->tooth;i++) pos+=span(d,w,i);
+    }else{
+        unsigned n=d->cfg.teeth;
+        if(r->phase && d->cfg.missing && d->cfg.home)
+            pos=((d->home_slots+d->home_offset)/n)*3600;
+        pos+=(r->tooth*(d->cfg.cam_wheel?7200u:3600u)+n/2)/n;
+    }
+    r->angle10=pos%(r->phase?7200:3600);
 }
