@@ -10,20 +10,28 @@ static uint32_t crc32(const uint8_t *data,size_t len) {
     return ~crc;
 }
 
+static void put32(uint8_t *dst,uint32_t value) {
+    for(unsigned i=0;i<4;i++) dst[i]=(uint8_t)(value>>(24-8*i));
+}
+
 // Read-only identity and firmware metadata queries.
 int identity_feed(parser_t *s,uint8_t byte,const uint8_t uid[12],uint8_t out[RESPONSE_LEN]) {
     const uint8_t query[REQUEST_LEN]={0,8,'T','U','N','U','I','N','O','?',0x5d,0x9d,6,0x68};
     const uint8_t info[REQUEST_LEN]={0,8,'T','N','I','N','F','O','0','1',0x24,0xcf,0x6a,0x28};
+    const uint8_t stats[REQUEST_LEN]={0,8,'T','N','S','T','A','T','0','1',33,118,176,222};
     s->bad_crc=0;
     s->bytes[s->used++]=byte;
     if(s->used<REQUEST_LEN) return 0;
     int details=!memcmp(s->bytes,info,REQUEST_LEN);
-    if(!details && memcmp(s->bytes,query,REQUEST_LEN)) {
-        s->bad_crc=!memcmp(s->bytes,query,REQUEST_LEN-4) || !memcmp(s->bytes,info,REQUEST_LEN-4);
+    int health=!memcmp(s->bytes,stats,REQUEST_LEN);
+    if(!health && !details && memcmp(s->bytes,query,REQUEST_LEN)) {
+        s->bad_crc=!memcmp(s->bytes,query,REQUEST_LEN-4) || !memcmp(s->bytes,info,REQUEST_LEN-4) || !memcmp(s->bytes,stats,REQUEST_LEN-4);
+        if(s->bad_crc) ++s->crc_errors;
         memmove(s->bytes,s->bytes+1,REQUEST_LEN-1);
         s->used=REQUEST_LEN-1;
         return 0;
     }
+    ++s->accepted;
     s->used=0;
     memset(out,0,RESPONSE_LEN);
     out[1]=32;
@@ -33,9 +41,14 @@ int identity_feed(parser_t *s,uint8_t byte,const uint8_t uid[12],uint8_t out[RES
     body[9]=1; // Proteus
     body[10]=1; // F427
     body[12]=7; // PCB 0.7
-    body[14]=1; body[15]=5; // firmware 0.1.5
+    body[14]=1; body[15]=6; // firmware 0.1.6
     memcpy(body+16,"TN01",4); // advertises optional query
-    if(details) {
+    if(health) {
+        memcpy(body,"TNSTAT01",8);
+        put32(body+8,s->uptime_ms);
+        put32(body+12,s->accepted);
+        put32(body+16,s->crc_errors);
+    } else if(details) {
         memcpy(body,"TNINFO01",8);
         for(unsigned i=0;i<4;i++) body[8+i]=(uint8_t)(s->app_crc>>(24-8*i));
         body[12]=s->boot_version; // zero if unrecognised

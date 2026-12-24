@@ -14,7 +14,7 @@ def feed(data):
             replies.append(response.raw)
     return replies
 request=frame(b"TUNUINO?")
-body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,5])+b'TN01'+uid
+body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,6])+b'TN01'+uid
 expected=frame(body)
 for i in range(len(request)):
     bad=bytearray(request)
@@ -31,6 +31,26 @@ info=frame(b"TNINFO01")
 assert not feed(info[:-1]+bytes([info[-1]^1]))
 assert feed(info+request)==[frame(b"TNINFO01"+bytes(6)+bytes([15])+bytes(5)+uid),expected]
 print("PASS: metadata framing, integrity and legacy request recovery")
+
+from tools.bench_status import inspect as inspect_board
+class BenchPort:
+    def write(self, data):
+        self.packet, = feed(data)
+    def read(self, size):
+        assert size == len(self.packet)
+        return self.packet
+
+state=c.create_string_buffer(64)
+stat=frame(b"TNSTAT01")
+assert not feed(stat[:7])
+assert feed(stat[7:])==[frame(b"TNSTAT01"+struct.pack(">III",0,1,0)+uid)]
+for i in range(len(stat)):
+    bad=bytearray(stat)
+    bad[i]^=1
+    assert not feed(bad)
+assert inspect_board(BenchPort())==("0.1.6",uid.hex().upper(),(0,3,4))
+assert feed(info+request)==[frame(b"TNINFO01"+bytes(6)+bytes([15])+bytes(5)+uid),expected]
+print("PASS: TNSTAT01 counters, damaged frames, UID and bench client")
 
 import urllib.request, hmac
 for filename in ('sha256.c','sha256.h'):

@@ -187,6 +187,7 @@ int main(void) {
                 continue;
             }
             check_request((uint8_t)b);
+            parser.uptime_ms=ticks;
             if(identity_feed(&parser,(uint8_t)b,uid,reply)) {
                 pending=reply_len=RESPONSE_LEN;
                 indicators.comm=true;
