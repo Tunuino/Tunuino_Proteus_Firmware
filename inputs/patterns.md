@@ -8,6 +8,8 @@ rusEFI [definitions](https://github.com/rusefi/rusefi/blob/75a8f5d56cd314fd36cb1
 
 Explicit volatile selection via tools/bench_status.py PORT --pattern GM_7X (default input D1). TNTR bytes: primary source, 0, ID, 255. Only profiles marked yes accept this encoding. No automatic detection, no Home, phase, TDC, control or persistent settings. Generic modes unchanged. Derived from primary rising angles repeated at +360 degrees in the signal report. Verify sensor polarity separately. Similar names are not evidence of compatibility.
 
+NISSAN_HR (84) and SUZUKI_36_2_2 (100) have identical cyclic spacings with different starting indexes. Both accept the same rising-edge train. Crank alone cannot distinguish them. Tests require mutual acceptance and rejection of the other shapes.
+
 Two consecutive complete ordered turns required. First turn checked against its own duration, next intervals against previous turn and each complete turn against itself, tolerance 1/13. Rapid speed changes can prevent lock. Wrong shapes can still alias outside the test set. Synthetic tests only, no physical validation.
 
 ID | Signal | Mode | Second channel | Sync edge | Passive profile

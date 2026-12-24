@@ -34,14 +34,16 @@ static void check_wheels(void) {
             uint32_t t=UINT_MAX-800;
             trigger_edge(&d,t,false);
             unsigned m=samples[j].n;
+            bool same=k==j || (cfg.teeth==84 && samples[j].id==100)
+                           || (cfg.teeth==100 && samples[j].id==84);
             for(unsigned i=0;i<4*m;i++){
                 unsigned p=(i+3)%m;
                 t+=(samples[j].angle[p+1]-samples[j].angle[p])*(100+(i%3));
                 trigger_edge(&d,t,false);
                 assert(!d.report.phase);
-                if(k!=j || i+1<2*n) assert(!d.report.sync);
+                if(!same || i+1<2*n) assert(!d.report.sync);
             }
-            if(k==j){
+            if(same){
                 assert(d.report.sync && d.report.rpm>1600 && d.report.rpm<1700);
                 trigger_edge(&d,t+100,false);
                 assert(!d.report.sync && !d.report.rpm && d.report.losses==1);
