@@ -30,7 +30,8 @@ int identity_feed(parser_t *s,uint8_t byte,const uint8_t uid[12],uint8_t out[RES
     int page=-1;
     bool select=!memcmp(s->bytes+2,"TNTR",4);
     bool extra=!memcmp(s->bytes+2,"TNEX",4),tdc=!memcmp(s->bytes+2,"TNTD",4);
-    bool trig=extra || tdc || select || !memcmp(s->bytes+2,"TNRPM001",8);
+    bool audi=!memcmp(s->bytes+2,"TNAD",4);
+    bool trig=audi || extra || tdc || select || !memcmp(s->bytes+2,"TNRPM001",8);
     if(trig) {
         uint8_t expected[4];
         put32(expected,crc32(s->bytes+2,8));
@@ -64,16 +65,20 @@ int identity_feed(parser_t *s,uint8_t byte,const uint8_t uid[12],uint8_t out[RES
     body[9]=1; // Proteus
     body[10]=1; // F427
     body[12]=7; // PCB 0.7
-    body[14]=1; body[15]=13; // firmware 0.1.13
+    body[14]=1; body[15]=14; // firmware 0.1.14
     memcpy(body+16,"TN01",4); // advertises optional query
     if(trig) {
         memset(body,0,32);
         memcpy(body,s->bytes+2,8);
         if(tdc) {
             unsigned offset=(body[4]<<8)|body[5];
+            unsigned flip=body[6];
+            if(offset==65535 && !flip && !body[7] && s->saved){
+                if(!s->saved(&offset,&flip)) offset=65535;
+            }
             const trig_report *r=s->trigger;
             if(offset<7200 && body[6]<=1 && !body[7] && r && r->sync){
-                unsigned angle=tdc_position(r,offset,body[6]);
+                unsigned angle=tdc_position(r,offset,flip);
                 body[8]=r->phase?2:1;
                 put32(body+12,angle);
                 put32(body+16,r->angle10);
@@ -81,6 +86,9 @@ int identity_feed(parser_t *s,uint8_t byte,const uint8_t uid[12],uint8_t out[RES
                 put32(body+24,r->edges);
                 put32(body+28,r->homes);
             }
+        } else if(audi){
+            trig_settings cfg={.crank=body[4],.home=body[5],.extra=body[6],.missing=255,.teeth=124};
+            body[8]=!body[7] && s->configure && s->configure(cfg);
         } else if(extra){
             trig_settings cfg={.crank=body[4]&15,.home=body[4]>>4,.teeth=body[5],
                 .missing=255,.extra=(body[6]<<8)|body[7]};

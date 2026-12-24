@@ -14,7 +14,7 @@ def feed(data):
             replies.append(response.raw)
     return replies
 request=frame(b"TUNUINO?")
-body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,13])+b'TN01'+uid
+body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,14])+b'TN01'+uid
 expected=frame(body)
 for i in range(len(request)):
     bad=bytearray(request)
@@ -48,7 +48,7 @@ for i in range(len(stat)):
     bad=bytearray(stat)
     bad[i]^=1
     assert not feed(bad)
-assert inspect_board(BenchPort())==("0.1.13",uid.hex().upper(),(0,3,4))
+assert inspect_board(BenchPort())==("0.1.14",uid.hex().upper(),(0,3,4))
 assert feed(info+request)==[frame(b"TNINFO01"+bytes(6)+bytes([15])+bytes(5)+uid),expected]
 print("PASS: TNSTAT01 counters, damaged frames, UID and bench client")
 
@@ -198,3 +198,43 @@ for cmd in (b"TNTD"+bytes([3,132,0,0]),b"TNEX"+bytes([1,114,0,90])):
     assert not feed(packet[:-1]+bytes([packet[-1]^1]))
     assert feed(request)==[expected]
 print("PASS: TDC and extra tooth CRC")
+
+notes.setup()
+notes.note_reset()
+key=b'TNTR'+bytes([1,0,60,2])
+notes.tdc_select(key)
+def tdc_io(seq=0,val=None,fail=False):
+    data=frame((b'TNTDGET1' if val is None else b'TNTDPUT1')+uid+struct.pack('<I',seq)+(val or b'').ljust(2032,b'\0'))
+    result,out=exchange(data)
+    assert result==2 and frame(out.raw[2:-4])==out.raw
+    assert out.raw[2:10]==(b'TNERROR1' if fail else b'TNNOTE01')
+    return struct.unpack_from('<I',out.raw,22)[0],out.raw[26:38]
+def cal(angle): return key+struct.pack(">HBB",angle,1,1)
+assert tdc_io()[0]==0
+tdc_io(0,cal(7200),True)
+busy=c.c_int.in_dll(notes,'busy_tdc')
+busy.value=1
+tdc_io(0,cal(900),True)
+busy.value=0
+assert tdc_io(0,cal(900))==(1,cal(900))
+assert tdc_io(1,cal(900))==(1,cal(900))
+tdc_io(0,cal(901),True)
+flag.value=1
+tdc_io(1,cal(901),True)
+flag.value=0
+notes.note_reset()
+notes.tdc_select(key)
+assert tdc_io()==(1,cal(900))
+a=c.c_uint()
+b=c.c_uint()
+assert notes.tdc_saved(c.byref(a),c.byref(b)) and (a.value,b.value)==(900,1)
+notes.tdc_select(b'TNTR'+bytes([2,0,60,2]))
+tdc_io()
+assert not notes.tdc_saved(c.byref(a),c.byref(b))
+notes.tdc_select(key)
+for i in range(1,132):
+    assert tdc_io(i,cal(i))==(i+1,cal(i))
+assert note()==(0,b'')
+notes.foreign_tdc()
+tdc_io(fail=True)
+print("PASS: TDC journal, idle, revision, reboot, torn write, rollover, foreign flash")

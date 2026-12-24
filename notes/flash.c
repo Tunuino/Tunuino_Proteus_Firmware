@@ -2,8 +2,11 @@
 #include "stm32f4xx.h"
 #include <string.h>
 
+static unsigned sector(unsigned bank) {
+    return bank>=4?bank+2:8+(bank^2u);
+}
 const note_t *note_bank(unsigned bank) {
-    return (const note_t*)(0x08080000u+(bank^2u)*0x20000u);
+    return (const note_t*)(0x08040000u+(sector(bank)-6u)*0x20000u);
 }
 #define ERRORS (FLASH_SR_PGSERR|FLASH_SR_PGPERR|FLASH_SR_PGAERR|FLASH_SR_WRPERR|FLASH_SR_SOP|FLASH_SR_RDERR)
 static int done(void) {
@@ -11,7 +14,7 @@ static int done(void) {
     return !(FLASH->SR & ERRORS);
 }
 int note_program(unsigned bank,unsigned slot,const note_t *entry,int erase) {
-    if(bank>3 || slot>=COUNT || (erase && slot)) return 0;
+    if(bank>5 || slot>=COUNT || (erase && slot)) return 0;
     volatile uint32_t *dst=(volatile uint32_t*)(note_bank(bank)+slot);
     uint32_t mask=__get_PRIMASK();
     __disable_irq();
@@ -24,7 +27,7 @@ int note_program(unsigned bank,unsigned slot,const note_t *entry,int erase) {
     int ok=!(FLASH->CR & FLASH_CR_LOCK);
     FLASH->SR=ERRORS|FLASH_SR_EOP;
     if(ok && erase) {
-        FLASH->CR=FLASH_CR_PSIZE_1|FLASH_CR_SER|((8u+(bank^2u))<<FLASH_CR_SNB_Pos);
+        FLASH->CR=FLASH_CR_PSIZE_1|FLASH_CR_SER|(sector(bank)<<FLASH_CR_SNB_Pos);
         FLASH->CR|=FLASH_CR_STRT;
         __DSB();
         ok=done();

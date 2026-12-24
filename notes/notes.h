@@ -14,3 +14,8 @@ const note_t *note_bank(unsigned bank);
 int note_program(unsigned bank,unsigned slot,const note_t *entry,int erase);
 int note_feed(uint8_t b,uint32_t now,const uint8_t *uid,uint8_t *out);
 void note_reset(void);
+
+void tdc_select(const uint8_t *key);
+int tdc_saved(unsigned *offset,unsigned *flip);
+
+int tdc_idle(void);

@@ -72,7 +72,7 @@ void tud_umount_cb(void) {
 #ifdef LOADER
     boot_abort();
 #else
-    if(parser.configure) capture_configure(proteus_default_trigger());
+    if(parser.configure) {tdc_select(NULL);capture_configure(proteus_default_trigger());}
     indicators=(indicators_t){0};
     note_reset();
     used=parser.used=pending=0;
@@ -158,6 +158,7 @@ int main(void) {
     inputs_init(ticks);
     capture_init();
     parser.configure=capture_configure;
+    parser.saved=tdc_saved;
     parser.app_crc=image_crc((const uint8_t*)APP,size);
     // Loader v1 predates a metadata block. Recognise only the published binary.
     if(image_crc((const uint8_t*)0x08000000u,13224)==0x9812e4eeu) parser.boot_version=1;
@@ -198,6 +199,9 @@ int main(void) {
             check_request((uint8_t)b);
             parser.uptime_ms=ticks;
             if(identity_feed(&parser,(uint8_t)b,uid,reply)) {
+                if(reply[10]==1 && (!memcmp(reply+2,"TNTR",4) ||
+                    !memcmp(reply+2,"TNEX",4) || !memcmp(reply+2,"TNAD",4)))
+                    tdc_select(parser.trigger->monitor || !parser.trigger->enabled?NULL:reply+2);
                 pending=reply_len=RESPONSE_LEN;
                 indicators.comm=true;
                 indicators.last_query=ticks;

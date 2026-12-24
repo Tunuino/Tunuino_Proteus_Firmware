@@ -34,6 +34,7 @@ bool trigger_setup(decoder *d,trig_settings cfg);
 void trigger_edge(decoder *d,uint32_t now,bool home);
 unsigned pattern_edges(trig_settings cfg);
 void trigger_sample(decoder *d,uint32_t now,bool home,bool falling);
+void audi_input(decoder *d,uint32_t now,unsigned channel);
 void trigger_tick(decoder *d,uint32_t now);
 void trigger_drop(decoder *d,enum trig_fault reason);
 void capture_init(void);

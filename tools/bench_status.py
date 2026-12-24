@@ -79,6 +79,7 @@ SOURCES = ("OFF", "D1", "D2", "D3", "D4", "D5", "D6", "VR1", "VR2")
 
 
 PATTERNS = {
+    "MERCURY_BBC":121, "VOLVO_DJET_4":122, "VOLVO_DJET_6":123, "AUDI_5":124,
     "SINGLE_360": 110,
     "SINGLE_720": 111,
     "POLARIS_6_1": 112,
@@ -180,8 +181,8 @@ PATTERNS = {
     "NISSAN_VK56DE_CAM": 102,
     "CHRYSLER_PHASER_v6": 103,
 }
-DUAL = {1, 3, 15, 16, 19, 31, 36, 37, 40, 49, 54, 63, 64}
-OPTIONAL_HOME = {110, 112, *range(113,121), 2, 5, 10, 12, 21, 23, 26, 27, 32, 33, 38, 44, 45, 46, 53, 55, 57, 58, 61, 62, 68, 70, 71, 72, 74, 75, 76, 77, 80, 84, 87, 92, 93, 94, 96, 100, 101}
+DUAL = {122,123,124,1, 3, 15, 16, 19, 31, 36, 37, 40, 49, 54, 63, 64}
+OPTIONAL_HOME = {121,110, 112, *range(113,121), 2, 5, 10, 12, 21, 23, 26, 27, 32, 33, 38, 44, 45, 46, 53, 55, 57, 58, 61, 62, 68, 70, 71, 72, 74, 75, 76, 77, 80, 84, 87, 92, 93, 94, 96, 100, 101}
 
 def angle10(value):
     from decimal import Decimal
@@ -201,6 +202,15 @@ def tdc_status(port,offset,flip):
     return dict(last_edge_deg_ATDC=angle/10,reference_deg=raw/10,
                 span_deg=data[8]*360,rpm=rpm,primary=edges,secondary=homes)
 
+def calibration(port,uid,revision=0,value=None):
+    command=b"TNTDGET1" if value is None else b"TNTDPUT1"
+    serial=bytes.fromhex(uid)
+    port.write(frame(command+serial+struct.pack("<I",revision)+(value or b"").ljust(2032,b"\0")))
+    packet=port.read(2062)
+    if len(packet)!=2062 or frame(packet[2:-4])!=packet or packet[2:22]!=b"TNNOTE01"+serial:
+        raise ValueError("TDC storage unavailable, locked or revision conflict")
+    return struct.unpack_from("<I",packet,22)[0],packet[26:38]
+
 def trigger_status(port, args):
     if args.trigger:
         code = SOURCES.index(args.trigger) | (64 if args.cam_wheel else 0) | (128 if args.falling else 0)
@@ -208,6 +218,9 @@ def trigger_status(port, args):
         cmd = b"TNTR" + bytes([code, home, args.teeth, args.missing])
         if getattr(args,"extra_angle",None) is not None:
             cmd = b"TNEX" + struct.pack(">BBH",code | home<<4,args.teeth,args.extra_angle)
+        if getattr(args,"cam_input",None):
+            cmd=b"TNAD"+bytes([code,home,SOURCES.index(args.cam_input),0])
+        args.key=cmd
         ack = query(port, cmd)
         if ack[:8] != cmd or ack[8] != 1:
             raise ValueError("Unsupported trigger selection")
@@ -235,10 +248,22 @@ if __name__ == "__main__":
     parser.add_argument("--first-tooth-btdc",type=angle10)
     parser.add_argument("--flip-cycle",action="store_true")
     parser.add_argument("--extra-angle",type=angle10,help="Separation from adjacent regular tooth (degrees)")
+    parser.add_argument("--cam-input",choices=SOURCES[1:7])
+    group=parser.add_mutually_exclusive_group()
+    group.add_argument("--save-tdc",action="store_true")
+    group.add_argument("--use-saved-tdc",action="store_true")
     args = parser.parse_args()
+    if args.save_tdc and args.first_tooth_btdc is None:
+        parser.error("--save-tdc requires --first-tooth-btdc")
+    if args.use_saved_tdc and args.first_tooth_btdc is not None:
+        parser.error("Choose stored or temporary angle")
+    if (args.pattern=="AUDI_5")!=bool(args.cam_input):
+        parser.error("Only AUDI_5 requires --cam-input")
+    if args.cam_input and {args.trigger,args.home}!={"VR1","VR2"}:
+        parser.error("AUDI_5 requires separate VR inputs")
     if args.flip_cycle and args.first_tooth_btdc is None:
         parser.error("--flip-cycle requires --first-tooth-btdc")
-    if (PATTERNS.get(args.pattern,0)>=113)!=(args.extra_angle is not None):
+    if (113<=PATTERNS.get(args.pattern,0)<=120)!=(args.extra_angle is not None):
         parser.error("Use --extra-angle only and always with PLUS patterns")
     if args.pattern:
         if args.trigger=="OFF" or args.teeth or args.missing or args.cam_wheel or args.falling or args.home_falling:
@@ -253,10 +278,12 @@ if __name__ == "__main__":
         parser.error("Use --pattern")
     if not args.trigger and (args.teeth or args.missing or args.home!="OFF" or args.cam_wheel or args.falling or args.home_falling):
         args.trigger="D1"
+    if (args.save_tdc or args.use_saved_tdc) and not (args.pattern or args.teeth):
+        parser.error("Select a wheel explicitly")
     with serial.Serial(args.port, 115200, timeout=2, write_timeout=2) as device:
         version, uid, counters = inspect(device)
-        if (args.pattern or args.first_tooth_btdc is not None) and tuple(map(int,version.split("."))) < (0,1,13):
-            parser.error("Patterns and TDC require 0.1.13 or later")
+        if (args.pattern or args.use_saved_tdc or args.first_tooth_btdc is not None) and tuple(map(int,version.split("."))) < (0,1,14):
+            parser.error("Patterns and TDC require 0.1.14 or later")
         print("Proteus F427 v0.7", version, uid)
         if tuple(map(int, version.split("."))) >= (0,1,8):
             print("Snapshot ms, raw ADC counts, logic levels and barometer:", read_inputs(device))
@@ -265,6 +292,17 @@ if __name__ == "__main__":
         if tuple(map(int, version.split("."))) >= (0,1,10):
             import time
             print(trigger_status(device, args))
+            if args.save_tdc or args.use_saved_tdc:
+                revision,record=calibration(device,uid)
+                if args.save_tdc:
+                    value=args.key+struct.pack(">HBB",args.first_tooth_btdc,args.flip_cycle,1)
+                    revision,record=calibration(device,uid,revision,value)
+                    if record!=value or calibration(device,uid)!=(revision,value):
+                        raise ValueError("Calibration readback failed")
+                if record[:8]!=args.key or record[11]!=1:
+                    raise ValueError("No matching TDC calibration")
+                print("TDC revision",revision,"BTDC",int.from_bytes(record[8:10],"big")/10,"flip",record[10])
+                args.first_tooth_btdc,args.flip_cycle=65535,False
             args.trigger = None
             for _ in range(5):
                 time.sleep(.2)

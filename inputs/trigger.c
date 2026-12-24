@@ -93,6 +93,12 @@ static void pattern_input(decoder *d,const wheel *w,uint32_t now,bool home,bool 
 // Passive speed and reference tracking. No actuator scheduling.
 bool trigger_setup(decoder *d,trig_settings cfg) {
     *d=(decoder){.cfg=cfg};
+    if(cfg.missing==255 && cfg.teeth==124){
+        if(((cfg.crank==VR1 && cfg.home==VR2)||(cfg.crank==VR2 && cfg.home==VR1)) &&
+           cfg.extra>=D1 && cfg.extra<=D6 && !cfg.cam_wheel && !cfg.falling && !cfg.home_falling)
+            return d->report.enabled=true;
+        d->report.fault=TR_CONFIG;return false;
+    }
     if(cfg.missing==255){
         const wheel *w=profile(cfg.teeth);
         if(w && !w->steps){
@@ -140,7 +146,9 @@ void trigger_drop(decoder *d,enum trig_fault why) {
 void trigger_tick(decoder *d,uint32_t now) {
     if(!d->seen) return;
     uint32_t wait=500000;
-    if(d->cfg.missing==255){
+    if(d->cfg.missing==255 && d->cfg.teeth==124){
+        if(d->normal) wait=3*d->normal;
+    }else if(d->cfg.missing==255){
         if(d->candidate){
             const wheel *w=profile(d->cfg.teeth);
             wait=2*((d->normal/w->cycle)*span(d,w,d->regular) + 
@@ -252,6 +260,10 @@ static void decode(decoder *d,uint32_t now,bool home,bool falling) {
 // Position of the most recent matched edge. Zero is the reference preceding
 // Home when a separate single Home pulse establishes the cycle.
 void trigger_sample(decoder *d,uint32_t now,bool home,bool falling) {
+    if(d->cfg.missing==255 && d->cfg.teeth==124){
+        if(d->report.enabled) audi_input(d,now,home);
+        return;
+    }
     decode(d,now,home,falling);
     trig_report *r=&d->report;
     if(!r->sync){r->angle10=0;return;}
@@ -268,4 +280,47 @@ void trigger_sample(decoder *d,uint32_t now,bool home,bool falling) {
         pos+=(r->tooth*(d->cfg.cam_wheel?7200u:3600u)+n/2)/n;
     }
     r->angle10=pos%(r->phase?7200:3600);
+}
+
+// Audi 5-cylinder: 135 primary edges per index, 270 per cam pulse.
+void audi_input(decoder *d,uint32_t now,unsigned channel){
+    trigger_tick(d,now);
+    trig_report *r=&d->report;
+    if(channel){
+        if(!d->seen) return;
+        if(now-d->last<20){trigger_drop(d,TR_AMBIGUOUS);return;}
+        if(channel==1){
+            r->homes++;
+            if(d->home_pending || (d->candidate && d->slots!=135)){
+                trigger_drop(d,TR_COUNT);return;
+            }
+            d->home_pending=true;
+        }else if(d->candidate){
+            if(d->home_seen && d->home_slots!=270){trigger_drop(d,TR_HOME);return;}
+            if(d->home_seen && r->sync) r->phase=true;
+            d->home_seen=true;d->home_slots=0;d->home_offset=d->slots-1;
+        }
+        d->home_time=now;
+        return;
+    }
+    r->edges++;
+    if(d->seen){
+        uint32_t dt=now-d->last;
+        if(dt<20 || ((d->home_pending || d->home_seen) && now-d->home_time<20) ||
+           (d->normal && (dt*4<d->normal*3 || dt*4>d->normal*5))){
+            trigger_drop(d,TR_INTERVAL);return;
+        }
+        d->normal=dt;
+    }
+    d->seen=true;d->last=now;
+    if(d->home_pending){
+        marker(d,now,false);
+        d->slots=0;d->home_pending=false;
+    }
+    if(!d->candidate) return;
+    if(++d->slots>135){trigger_drop(d,TR_COUNT);return;}
+    if(d->home_seen && ++d->home_slots>270){trigger_drop(d,TR_HOME);return;}
+    r->tooth=d->slots-1;
+    unsigned half=r->phase?((d->home_offset+d->home_slots)/135)%2:0;
+    r->angle10=half*3600+(r->tooth*3600u+67)/135;
 }

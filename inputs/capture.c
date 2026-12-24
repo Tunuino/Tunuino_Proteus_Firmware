@@ -4,9 +4,9 @@
 // D1..D6, VR1, VR2. PC6 is the sole C line, all others are E.
 static const unsigned lines[]={0,6,11,12,14,13,15,7,8};
 static decoder dec;
-static volatile uint32_t mask,home_bit,head,tail;
+static volatile uint32_t mask,cam_bit,home_bit,head,tail;
 static volatile uint8_t fault;
-static volatile struct { uint32_t at; bool home,falling; } queue[128];
+static volatile struct { uint32_t at; bool cam,home,falling; } queue[128];
 
 static void irq(void) {
     uint32_t t=TIM2->CNT;
@@ -20,6 +20,7 @@ static void irq(void) {
         return;
     }
     queue[head].at=t;
+    queue[head].cam=(bits&cam_bit)!=0;
     queue[head].home=(bits&home_bit)!=0;
     queue[head].falling=(((bits&(1u<<6))?GPIOC:GPIOE)->IDR&bits)==0;
     __DMB();
@@ -63,7 +64,8 @@ bool capture_configure(trig_settings cfg) {
     head=tail=fault=0;
     dec=next;
     home_bit=route(cfg.home,cfg.home_falling);
-    mask=home_bit|route(cfg.crank,cfg.falling);
+    cam_bit=cfg.missing==255 && cfg.teeth==124?route(cfg.extra,false):0;
+    mask=cam_bit|home_bit|route(cfg.crank,cfg.falling);
     unsigned mode=pattern_edges(cfg);
     if(mode){
         uint32_t selected=mode==3?mask:mask&~home_bit;
@@ -81,9 +83,10 @@ const trig_report *capture_poll(void) {
     for(unsigned i=0;i<128 && tail!=head && !fault;i++) {
         __DMB();
         uint32_t t=queue[tail].at;
-        bool home=queue[tail].home,falling=queue[tail].falling;
+        bool cam=queue[tail].cam,home=queue[tail].home,falling=queue[tail].falling;
         tail=(tail+1)&127;
-        trigger_sample(&dec,t,home,falling);
+        if(cam) audi_input(&dec,t,2);
+        else trigger_sample(&dec,t,home,falling);
     }
     uint32_t now=TIM2->CNT;
     if(fault) {
@@ -97,3 +100,5 @@ const trig_report *capture_poll(void) {
     else trigger_drop(&dec,TR_OVERFLOW);
     return &dec.report;
 }
+
+int tdc_idle(void){return !dec.seen && !fault && head==tail && !(EXTI->PR&mask);}

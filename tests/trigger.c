@@ -95,7 +95,39 @@ static void check_tdc(void){
     }
     puts("PASS: TDC, flip, timeout and 11 additional profiles");
 }
+static void check_special(void){
+    decoder d;
+    for(unsigned id=122;id<=123;id++){
+        unsigned n=id==122?4:6;
+        assert(trigger_setup(&d,(trig_settings){.missing=255,.teeth=id,.crank=D1,.home=D2}));
+        for(unsigned i=0;i<4*n;i++) trigger_edge(&d,72000/n*i,i%n>=n/2);
+        assert(d.report.phase && d.report.rpm==1667);
+        trigger_edge(&d,288000,true);
+        assert(!d.report.sync);
+    }
+    assert(trigger_setup(&d,(trig_settings){.missing=255,.teeth=121,.crank=D1,.home=D2}));
+    for(unsigned i=0;i<36;i++){
+        for(unsigned j=0;j<9;j++) trigger_edge(&d,i*6000+j*600,false);
+        if(i%12==3) trigger_edge(&d,i*6000+5000-600,true);
+    }
+    assert(d.report.phase && d.report.rpm==1667);
+    trig_settings cfg={.missing=255,.teeth=124,.crank=VR1,.home=VR2};
+    assert(!trigger_setup(&d,cfg));
+    cfg.extra=D2;
+    assert(trigger_setup(&d,cfg));
+    for(unsigned i=0;i<810;i++){
+        trigger_edge(&d,i*400,false);
+        if(i%135==0) trigger_edge(&d,i*400+100,true);
+        if(i%270==50) audi_input(&d,i*400+150,2);
+    }
+    assert(d.report.rpm==1111 && d.report.phase && d.report.sync);
+    trigger_edge(&d,810*400,false);
+    trigger_edge(&d,811*400,false);
+    assert(!d.report.phase && !d.report.sync);
+    puts("PASS: Audi 135, Mercury BBC and D-Jet 4/6");
+}
 int main(void) {
+    check_special();
     check_tdc();
     check_all();
     check_wheels();

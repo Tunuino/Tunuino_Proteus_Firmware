@@ -10,12 +10,13 @@ static int blank(const note_t *p) {
     for(size_t i=0;i<sizeof *p;i++) if(b[i]!=255) return 0;
     return 1;
 }
-static int valid(const note_t *p) {
-    return p->magic==MAGIC && p->valid==VALID && p->seq && !p->text[TEXT_SIZE-1]
+static int valid(const note_t *p,uint32_t magic) {
+    return p->magic==magic && p->valid==VALID && p->seq && !p->text[TEXT_SIZE-1]
         && p->crc==image_crc((const uint8_t*)p,offsetof(note_t,crc));
 }
 
 static int journal(uint8_t *body,int write,unsigned offset) {
+    uint32_t magic=offset==4?0x31434454u:MAGIC;
     unsigned next[2]={0}, active=0;
     const note_t *last=NULL;
     for(unsigned bank=0;bank<2;bank++) {
@@ -24,9 +25,9 @@ static int journal(uint8_t *body,int write,unsigned offset) {
             const note_t *p=base+i;
             if(blank(p)) continue;
             // Only our own journal can be recycled. Never erase unknown data.
-            if(p->magic!=MAGIC || (p->valid!=UINT32_MAX && !valid(p))) return 0;
+            if(p->magic!=magic || (p->valid!=UINT32_MAX && !valid(p,magic))) return 0;
             next[bank]=i+1;
-            if(valid(p) && (!last || p->seq>last->seq)) { last=p; active=bank; }
+            if(valid(p,magic) && (!last || p->seq>last->seq)) { last=p; active=bank; }
         }
     }
     uint32_t seq=last?last->seq:0;
@@ -40,12 +41,12 @@ static int journal(uint8_t *body,int write,unsigned offset) {
             if(next[active]==COUNT) active^=1;
             int erase=next[active]==COUNT;
             unsigned slot=erase?0:next[active];
-            note_t n={.magic=MAGIC,.seq=seq+1,.valid=VALID};
+            note_t n={.magic=magic,.seq=seq+1,.valid=VALID};
             memcpy(n.text,text,TEXT_SIZE);
             n.crc=image_crc((const uint8_t*)&n,offsetof(note_t,crc));
             if(!note_program(active+offset,slot,&n,erase)) return 0;
             last=note_bank(active+offset)+slot;
-            if(!valid(last) || memcmp(last,&n,sizeof n)) return 0;
+            if(!valid(last,magic) || memcmp(last,&n,sizeof n)) return 0;
             seq=last->seq;
         }
     }
@@ -62,6 +63,17 @@ static uint32_t last_byte;
 int challenge(uint8_t *);
 static uint8_t policy[NOTE_BODY],nonce[16];
 static int unlocked,issued;
+static uint8_t selected[8],saved[12];
+void tdc_select(const uint8_t *key){
+    memset(selected,0,sizeof selected);
+    memset(saved,0,sizeof saved);
+    if(key) memcpy(selected,key,8);
+}
+int tdc_saved(unsigned *offset,unsigned *flip){
+    if(!selected[0] || saved[11]!=1 || memcmp(selected,saved,8)) return 0;
+    *offset=saved[8]*256u+saved[9]; *flip=saved[10];
+    return *offset<7200 && *flip<=1;
+}
 void note_reset(void) { have=issued=unlocked=0; }
 static int proof(const uint8_t *body) {
     if(!issued) return 0;
@@ -87,6 +99,20 @@ static int proof(const uint8_t *body) {
 static int access_request(uint8_t *b) {
     if(!journal(policy,0,2)) { unlocked=0; return 0; }
     int active=policy[24];
+    if(!memcmp(b,"TNTDGET1",8) || !memcmp(b,"TNTDPUT1",8)){
+        if(active && !unlocked) return 0;
+        int write=b[4]=='P';
+        if(write){
+            if(!tdc_idle() || memcmp(b+24,selected,8)) return 0;
+            if(memcmp(b+24,"TNTR",4) && memcmp(b+24,"TNEX",4) && memcmp(b+24,"TNAD",4)) return 0;
+            if(((unsigned)b[32]*256+b[33])>=7200 || b[34]>1 || b[35]!=1) return 0;
+            for(unsigned i=36;i<NOTE_BODY;i++) if(b[i]) return 0;
+        }
+        memset(saved,0,sizeof saved);
+        if(!journal(b,write,4)) return 0;
+        memcpy(saved,b+24,sizeof saved);
+        return 1;
+    }
     if(!memcmp(b,"TNREAD01",8) || !memcmp(b,"TNWRITE1",8)) {
         if(active && (policy[25]&4) && !unlocked) return 0;
         return journal(b,b[2]=='W',0)?1:0;
