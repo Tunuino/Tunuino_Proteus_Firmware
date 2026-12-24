@@ -54,6 +54,27 @@ def read_inputs(port):
     return stamp, result
 
 
+def read_calibration(port):
+    pages = []
+    for i in range(6):
+        cmd = f"TNCAL00{i}".encode()
+        data = query(port, cmd)
+        if data[:8] != cmd or (pages and data[8:16] != pages[0][8:16]):
+            raise ValueError("Inconsistent calibration snapshot")
+        pages.append(data)
+    stamp, valid = struct.unpack(">II", pages[0][8:16])
+    values = struct.unpack(">20i", b"".join(p[16:] for p in pages[:5]))
+    masks = struct.unpack(">4I", pages[5][16:])
+    labels = [f"AV{i}_mV" for i in range(1,12)] + [f"AT{i}_ohm" for i in range(1,5)]
+    labels += ["VBAT_mV", "KN1_mV", "KN2_mV", "BARO_Pa"]
+    readings = {}
+    for i, label in enumerate(labels):
+        issues = [name for mask,name in zip(masks, ("missing","low","high","profile")) if mask & (1<<i)]
+        readings[label] = values[i] if valid & (1<<i) else ",".join(issues) or "invalid"
+    readings["supply_faults"] = [s for bit,s in enumerate(("PG1","PG2","PG unknown")) if values[19] & (1<<bit)]
+    return stamp, readings
+
+
 if __name__ == "__main__":
     import serial
     parser = argparse.ArgumentParser(description=__doc__)
@@ -64,4 +85,6 @@ if __name__ == "__main__":
         print("Proteus F427 v0.7", version, uid)
         if tuple(map(int, version.split("."))) >= (0,1,8):
             print("Snapshot ms, raw ADC counts, logic levels and barometer:", read_inputs(device))
+        if tuple(map(int, version.split("."))) >= (0,1,9):
+            print("Calibrated snapshot:", read_calibration(device))
         print("Uptime ms: %d  Queries: %d  CRC errors: %d" % counters)

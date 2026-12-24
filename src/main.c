@@ -168,6 +168,7 @@ int main(void) {
 #ifndef LOADER
         inputs_poll(ticks);
         parser.inputs=inputs_latest();
+        parser.sensors=sensor_latest();
         refresh_leds();
 #endif
         if(!tud_mounted()) continue;

@@ -1,6 +1,9 @@
 #include "stm32f4xx.h"
 #include "acquisition.h"
 #include "baro.h"
+#include "calibration.h"
+static sensor_state sensors;
+const sensor_report *sensor_latest(void) { return &sensors.report; }
 
 static input_scan scan;
 static uint32_t started;
@@ -46,6 +49,7 @@ void inputs_poll(uint32_t now) {
         input_push(&scan,good?sample:65535,now,input_levels(GPIOC->IDR,GPIOE->IDR));
         busy=false;
         if(!scan.next && baro_poll(now,&scan.latest.pressure)) scan.latest.valid|=1u<<19;
+        if(!scan.next) sensors_step(&sensors,&scan.latest,board_profiles);
         if(!good) {
             active->CR2=0;
             active->CR2=ADC_CR2_ADON;

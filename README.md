@@ -1,9 +1,9 @@
-# Tunuino Proteus 0.7 — USB bench bootloader v1 and firmware 0.1.8
+# Tunuino Proteus 0.7 — USB bench bootloader v1 and firmware 0.1.9
 
 Bench development only, STM32F427ZG and 8 MHz HSE. No engine control. Use an isolated board without loads. This changes the flash layout. Never install on a running vehicle. A verified full backup and independent ROM DFU recovery are prerequisites. Hardware testing is pending.
 
 * First installation: only Proteus-F427-v07-first-install.hex combines loader and application. The two ELF and raw component files are for debugging. Do not write app.bin at flash base.
-* Updates: Tunuino-Proteus-0.1.8.firmware is a Tunuino-specific container, incompatible with MaxxECU files. 
+* Updates: Tunuino-Proteus-0.1.9.firmware is a Tunuino-specific container, incompatible with MaxxECU files. 
 * Sectors 0–1 hold the loader (32 KiB). Sectors 2–4 hold a 512-byte header and up to 97792 bytes of application. The USB loader has no erase operations beyond sector 4. The first-install programmer must avoid mass erase. This does not certify existing calibrations for use with this firmware.
 * The application returns its UID and version via TUNUINO? on CAFE:4001. A framed TUNUINO:BOOT request resets into CAFE:4002 via a one-shot RAM flag. No valid image also selects the loader. USB IDs are for bench use only.
 * In boot mode, send ASCII TNINFO000001 to identify. TNUPDATE followed by little-endian uint32 package size requests staging. Wait for SEND then transfer the package. Wait for READY. Only TNCOMMIT followed by the four CRC bytes from offset 20 initiates programming. Idle timeout before commit is 10 seconds. Success resets the board. Recheck identity after reconnect. CRC32 detects corruption, not authenticity. Use only locally trusted images on an isolated USB connection.
@@ -108,3 +108,32 @@ file format. No live engine control or calibration writes are enabled.
 See [connector and ADC audit](inputs/pinout.md). Application only.
 The bench client reports raw values. These are not calibrated engine data.
 No actuation. Hardware validation is pending.
+
+## 0.1.9 sensor processing (bench only)
+
+Read raw TNINPUT pages as before. The separate calibrated snapshot uses
+TNCAL000 through TNCAL005. Query in order within 500 ms, one client.
+Same 8-byte echo, uint32 scan timestamp and uint32 validity mask as raw
+pages, but bits 0..18 now mean AV1..11, AT1..4, VBAT, KN1, KN2, BARO.
+Each of pages 0..4 carries four signed big-endian int32 slots. Slot 19
+is a fault mask (1 PG1 low, 2 PG2 low, 4 levels unavailable). Page 5
+holds four uint32 masks in order: missing, low, high, bad profile.
+Ignore values without validity bits. Missing includes sensor supply faults.
+Use tools/bench_status.py with the matching build. No live control.
+
+Stock units and assumptions (not measured calibration):
+* AV and battery in mV using nominal 3300 mV reference and 1.56/9.2 dividers.
+  Knock in ADC pin mV, no filtering or knock inference.
+* AT in ohms with 2700 ohm pull-up and nominal 5000 mV sensor supply 1.
+  At or below 5 mV and at or above 4995 mV mark electrical extremes.
+  These bench thresholds are not proof of a wiring short or open circuit.
+* BARO in Pa. Digital and VR levels remain raw. Zero AV can be valid.
+* Each valid scan applies a first-order filter with weight dt/(dt+tau).
+  Nominal tau in ms: AV 20, AT 200, VBAT and BARO 100. A missing or
+  out-of-domain sample invalidates immediately. Restart on recovery or
+  gaps over 500 ms. There is no engine protection or output response.
+* For a known transducer, set board_profiles in inputs/calibration.c
+  at build time with 2..32 ascending electrical breakpoints and matching
+  signed output values, declared rail and time constant. Use measured
+  calibration data. Update client labels if units change. Out-of-domain
+  inputs are rejected. No specific engine sensor curves are assumed.

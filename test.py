@@ -2,7 +2,7 @@ import ctypes as c
 import pathlib, subprocess, struct, zlib
 subprocess.run(["cc","-Wall","-Wextra","-Werror","-fPIC","-shared","src/identity.c","config/engine.c","config/maps.c","-o","identity.so"],check=True)
 lib=c.CDLL(str(pathlib.Path("identity.so").resolve()))
-state=c.create_string_buffer(64)
+state=c.create_string_buffer(128)
 response=c.create_string_buffer(38)
 uid=bytes(range(12))
 def frame(data):
@@ -14,7 +14,7 @@ def feed(data):
             replies.append(response.raw)
     return replies
 request=frame(b"TUNUINO?")
-body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,8])+b'TN01'+uid
+body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,9])+b'TN01'+uid
 expected=frame(body)
 for i in range(len(request)):
     bad=bytearray(request)
@@ -40,7 +40,7 @@ class BenchPort:
         assert size == len(self.packet)
         return self.packet
 
-state=c.create_string_buffer(64)
+state=c.create_string_buffer(128)
 stat=frame(b"TNSTAT01")
 assert not feed(stat[:7])
 assert feed(stat[7:])==[frame(b"TNSTAT01"+struct.pack(">III",0,1,0)+uid)]
@@ -48,7 +48,7 @@ for i in range(len(stat)):
     bad=bytearray(stat)
     bad[i]^=1
     assert not feed(bad)
-assert inspect_board(BenchPort())==("0.1.8",uid.hex().upper(),(0,3,4))
+assert inspect_board(BenchPort())==("0.1.9",uid.hex().upper(),(0,3,4))
 assert feed(info+request)==[frame(b"TNINFO01"+bytes(6)+bytes([15])+bytes(5)+uid),expected]
 print("PASS: TNSTAT01 counters, damaged frames, UID and bench client")
 
@@ -166,3 +166,15 @@ for cmd in (b"TNINPUT0", b"TNINPUT1", b"TNINPUT2"):
     assert not feed(data[:-1]+bytes([data[-1]^1]))
     assert feed(request)==[expected]
 print("PASS: input tool, absent samples, CRC and identity")
+
+from tools.bench_status import read_calibration
+subprocess.run(["cc","-Wall","-Wextra","-Werror","-std=c11","-fsanitize=undefined","-fno-sanitize-recover=all","tests/calibration.c","inputs/calibration.c","src/identity.c","config/engine.c","config/maps.c","-o","test-calibration"],check=True)
+subprocess.run(["./test-calibration"],check=True)
+stamp, values = read_calibration(BenchPort())
+assert stamp==0 and values["AT1_ohm"]=="missing" and values["supply_faults"]==["PG unknown"]
+assert not feed(frame(b"TNCAL006"))
+for i in range(6):
+    data=frame(f"TNCAL00{i}".encode())
+    assert not feed(data[:-1]+bytes([data[-1]^1]))
+    assert feed(request)==[expected]
+print("PASS: calibrated snapshot client and frame recovery")

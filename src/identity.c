@@ -28,8 +28,9 @@ int identity_feed(parser_t *s,uint8_t byte,const uint8_t uid[12],uint8_t out[RES
     int health=!memcmp(s->bytes,stats,REQUEST_LEN);
     int core=!memcmp(s->bytes,test,REQUEST_LEN);
     int page=-1;
-    if(s->bytes[0]==0 && s->bytes[1]==8 && !memcmp(s->bytes+2,"TNINPUT",7) &&
-       s->bytes[9]>='0' && s->bytes[9]<='2') {
+    int calibrated=!memcmp(s->bytes+2,"TNCAL00",7);
+    if(s->bytes[0]==0 && s->bytes[1]==8 && (calibrated || !memcmp(s->bytes+2,"TNINPUT",7)) &&
+       s->bytes[9]>='0' && s->bytes[9]<=(calibrated?'5':'2')) {
         uint8_t expected[4];
         put32(expected,crc32(s->bytes+2,8));
         if(!memcmp(expected,s->bytes+10,4)) page=s->bytes[9]-'0';
@@ -52,9 +53,35 @@ int identity_feed(parser_t *s,uint8_t byte,const uint8_t uid[12],uint8_t out[RES
     body[9]=1; // Proteus
     body[10]=1; // F427
     body[12]=7; // PCB 0.7
-    body[14]=1; body[15]=8; // firmware 0.1.8
+    body[14]=1; body[15]=9; // firmware 0.1.9
     memcpy(body+16,"TN01",4); // advertises optional query
-    if(page>=0) {
+    if(page>=0 && calibrated) {
+        static sensor_report report;
+        if(!page) report=s->sensors?*s->sensors:(sensor_report){0};
+        if(!(report.valid|report.missing|report.low|report.high|report.config)) {
+            report.missing=(1u<<SENSOR_COUNT)-1;
+            report.supply=4;
+        }
+        memset(body,0,32);
+        memcpy(body,s->bytes+2,8);
+        put32(body+8,report.ms);
+        if(s->uptime_ms-report.ms>MAX_AGE_MS) {
+            report.valid=0;
+            report.missing=(1u<<SENSOR_COUNT)-1;
+            report.supply=4;
+        }
+        put32(body+12,report.valid);
+        if(page==5) {
+            put32(body+16,report.missing);
+            put32(body+20,report.low);
+            put32(body+24,report.high);
+            put32(body+28,report.config);
+        } else for(unsigned j=0;j<4;j++) {
+            unsigned k=4u*page+j;
+            put32(body+16+4*j,k==SENSOR_COUNT?report.supply:
+                (report.valid&(1u<<k))?(uint32_t)report.value[k]:0);
+        }
+    } else if(page>=0) {
         static input_frame snapshot;
         if(!page) {
             snapshot=(input_frame){0};
