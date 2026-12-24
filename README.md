@@ -140,7 +140,7 @@ Stock units and assumptions (not measured calibration):
 
 ## 0.1.14 Passive Trigger/Home diagnostics
 
-[89 reference profiles, 11 additional geometries and TDC diagnostics](inputs/patterns.md). Passive only. Default D1 monitor unchanged.
+[104 diagnostic profiles and persistent TDC configuration](inputs/patterns.md). Passive only. Default D1 monitor unchanged.
 
 ## 0.1.10 Trigger/Home input diagnostics
 

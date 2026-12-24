@@ -4,6 +4,46 @@ MTune 1.162.1 disconnected F11: [full lists](trigger.md#decs) verified against t
 
 rusEFI [definitions](https://github.com/rusefi/rusefi/blob/75a8f5d56cd314fd36cb1e2e13909cd5089d3af7/firmware/config/triggers.yaml), [dispatch](https://github.com/rusefi/rusefi/blob/75a8f5d56cd314fd36cb1e2e13909cd5089d3af7/firmware/controllers/trigger/decoders/trigger_structure.cpp), [generated signals](https://github.com/rusefi/rusefi/blob/75a8f5d56cd314fd36cb1e2e13909cd5089d3af7/unit_tests/triggers.txt). 102 dispatch labels, 103 signal records. TT_TOOTHED_WHEEL is parameterized. TT_CUSTOM_1/2 appear in the report only relative to the switch. TT_UNUSED_96 is reserved. The inventory includes cam/VVT and test shapes, not just production crank wheels.
 
+## 0.1.14 — additional reference patterns and persistent TDC
+
+These are independent diagnostic implementations. The names identify the
+published signal layouts, not equivalence to MTune code or factory timing.
+
+- 121 MERCURY_BBC. [60-1x6](https://www.maxxecu.com/webhelp/trigger_system-mercury_marine_bbc.html).
+  Six repeated 60° sectors. Sector speed only without a single distributor
+  reference per 720°. Keep Home outside the missing gap.
+- 122 VOLVO_DJET_4 and 123 VOLVO_DJET_6. [D-Jet 123](https://www.maxxecu.com/webhelp/trigger_system-volvo_d_jet_123.html).
+  Two falling-edge channels, grouped 2+2 or 3+3. Assumes uniform spacing.
+  Reference is the first primary edge after the secondary group.
+- 124 AUDI_5. [Five-cylinder](https://www.maxxecu.com/webhelp/trigger_system-audi_5_cylinder.html).
+  TNAD then primary VR, index VR, digital cam source and zero. Explicitly
+  select --trigger, --home and --cam-input. Rising edges assumed. 135 pulses
+  per index and 270 per cam. Reference is first primary edge after index.
+  Simultaneous lines or insufficient timing separation can prevent acquisition.
+
+### Storage
+
+Isolated stopped bench only. No loads. Back up flash first. Sectors 6 and 7
+(0x08040000–0x0807FFFF) are now reserved. No writes on boot or normal reads.
+Single latest calibration per device. A different save replaces the previous
+selection. The loader only updates sectors 2–4. A mass erase destroys calibration.
+The board always starts in monitor mode. Select the same wheel and pins explicitly.
+
+With tools/bench_status.py PORT and the normal wheel arguments, add
+--first-tooth-btdc DEGREES [--flip-cycle] --save-tdc to commit and verify.
+Use --use-saved-tdc instead of the angle arguments on a subsequent connection.
+No automatic activation. A locked device must already be unlocked in the same
+session. The CLI has no unlock workflow. Never write during signal acquisition.
+Operations may stall USB and capture. Power interruption may require recovery.
+
+TNTDGET1 and TNTDPUT1 use the note frame with device UID and little-endian
+revision. Payload is the 8-byte accepted selector, big-endian tenths BTDC,
+flip byte, format byte 1, remaining bytes zero. GET loads the cached record.
+TNTD with offset 65535 and remaining bytes zero uses a matching cached record.
+The flash journal uses a separate magic and CRC, commits validity last and
+rejects stale revisions and unrecognized records. Tests simulate flash; no
+physical power interruption, shaft timing or hardware validation performed.
+
 ## 0.1.13 — diagnostic TDC reference
 
 [Trigger settings reference](https://maxxecu.com/webhelp/settings-inputs-triggers.html).
