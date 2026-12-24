@@ -18,7 +18,7 @@ tools/bench_status.py without arguments other than the port reads status.
 Optional --trigger D1..D6/VR1/VR2/OFF, --home, --falling, --home-falling,
 --cam-wheel, --teeth (nominal positions including gaps), --missing configure
 a volatile diagnostic profile. No flash writes. No Tunuino desktop changes.
-Only these models are implemented:
+Generic wheel modes:
 * One contiguous missing gap per crank revolution, with optional single Home
   edge every two crank revolutions. Two consistent gap markers establish speed.
   Two matching Home observations 720 degrees apart establish cycle sync.
@@ -30,7 +30,7 @@ Only these models are implemented:
   gap 75..125% of expected gap time, reject edges closer than 20 us.
   Timeout 20..500 ms. RPM is rounded over a complete reference interval.
   Tooth 0 is the first reference edge, not a calibrated angle.
-* [Ten optional crank profiles](patterns.md). No adaptive cranking, extra gap gating, MAP sync,
+* [89 optional signal profiles and their phase requirements](patterns.md). No adaptive cranking, extra gap gating, MAP sync,
   phase offset calibration, unsynchronised start, spark locking or output
   scheduling. The desktop catalogue below is an inventory only.
 
