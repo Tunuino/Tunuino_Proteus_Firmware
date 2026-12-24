@@ -35,6 +35,7 @@ static char serial[25];
 #ifndef LOADER
 #include "status.h"
 #include "notes.h"
+#include "../inputs/acquisition.h"
 void tud_cdc_line_state_cb(uint8_t itf,bool dtr,bool rts) {
     (void)itf; (void)rts;
     if(!dtr) { note_reset(); }
@@ -153,6 +154,7 @@ int main(void) {
         set_leds(LED_ERROR);
         for(;;) {}
     }
+    inputs_init(ticks);
     parser.app_crc=image_crc((const uint8_t*)APP,size);
     // Loader v1 predates a metadata block. Recognise only the published binary.
     if(image_crc((const uint8_t*)0x08000000u,13224)==0x9812e4eeu) parser.boot_version=1;
@@ -164,6 +166,8 @@ int main(void) {
     for(;;) {
         tud_task();
 #ifndef LOADER
+        inputs_poll(ticks);
+        parser.inputs=inputs_latest();
         refresh_leds();
 #endif
         if(!tud_mounted()) continue;

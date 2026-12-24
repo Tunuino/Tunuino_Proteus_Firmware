@@ -1,9 +1,9 @@
-# Tunuino Proteus 0.7 — USB bench bootloader v1 and firmware 0.1.7
+# Tunuino Proteus 0.7 — USB bench bootloader v1 and firmware 0.1.8
 
 Bench development only, STM32F427ZG and 8 MHz HSE. No engine control. Use an isolated board without loads. This changes the flash layout. Never install on a running vehicle. A verified full backup and independent ROM DFU recovery are prerequisites. Hardware testing is pending.
 
 * First installation: only Proteus-F427-v07-first-install.hex combines loader and application. The two ELF and raw component files are for debugging. Do not write app.bin at flash base.
-* Updates: Tunuino-Proteus-0.1.7.firmware is a Tunuino-specific container, incompatible with MaxxECU files. 
+* Updates: Tunuino-Proteus-0.1.8.firmware is a Tunuino-specific container, incompatible with MaxxECU files. 
 * Sectors 0–1 hold the loader (32 KiB). Sectors 2–4 hold a 512-byte header and up to 97792 bytes of application. The USB loader has no erase operations beyond sector 4. The first-install programmer must avoid mass erase. This does not certify existing calibrations for use with this firmware.
 * The application returns its UID and version via TUNUINO? on CAFE:4001. A framed TUNUINO:BOOT request resets into CAFE:4002 via a one-shot RAM flag. No valid image also selects the loader. USB IDs are for bench use only.
 * In boot mode, send ASCII TNINFO000001 to identify. TNUPDATE followed by little-endian uint32 package size requests staging. Wait for SEND then transfer the package. Wait for READY. Only TNCOMMIT followed by the four CRC bytes from offset 20 initiates programming. Idle timeout before commit is 10 seconds. Success resets the board. Recheck identity after reconnect. CRC32 detects corruption, not authenticity. Use only locally trusted images on an isolated USB connection.
@@ -95,10 +95,16 @@ TNCORE01 returns the eight-byte command, big-endian uint32 required mask,
 passed mask, uptime in ms and UID. Bits 0 to 5 cover derived piston angles,
 duplicate firing order rejection, curve lookup, bilinear lookup, boundary
 clamping and rejection of an invalid cell count. The status client checks
-the result on 0.1.7. This does not measure sensors or validate wiring.
+the result since 0.1.7. This does not measure sensors or validate wiring.
 
 Maps use signed integer units supplied by the caller, ascending axes of
 1 to 32 entries and row-major cells from lowest Y. Clamp outside endpoints.
 Round each X interpolation then Y to the nearest integer, ties towards the
 second point. One Y point represents a curve. This is not a calibration
 file format. No live engine control or calibration writes are enabled.
+
+## Proteus 0.7 input capture (0.1.8)
+
+See [connector and ADC audit](inputs/pinout.md). Application only.
+The bench client reports raw values. These are not calibrated engine data.
+No actuation. Hardware validation is pending.

@@ -36,6 +36,24 @@ def inspect(port):
     return ".".join(map(str, version)), identity[20:].hex().upper(), struct.unpack(">III", stats[8:20])
 
 
+def read_inputs(port):
+    pages = []
+    for cmd in (b"TNINPUT0", b"TNINPUT1", b"TNINPUT2"):
+        data = query(port, cmd)
+        if data[:8] != cmd or (pages and data[8:16] != pages[0][8:16]):
+            raise ValueError("Inconsistent input snapshot")
+        pages.append(data)
+    stamp, mask = struct.unpack(">II", pages[0][8:16])
+    raw = struct.unpack(">18H", pages[0][16:] + pages[1][16:] + pages[2][16:20])
+    levels, pressure = struct.unpack(">II", pages[2][20:28])
+    labels = [f"AV{i}" for i in range(1,12)] + ["AT1","AT2","AT3","AT4","VBAT","KN1","KN2"]
+    result = {key: value if mask & (1<<i) else None for i,(key,value) in enumerate(zip(labels,raw))}
+    for i, name in enumerate(["D1","D2","D3","D4","D5","D6","VR1","VR2","PG1","PG2"]):
+        result[name] = (levels >> i) & 1 if mask & (1<<18) else None
+    result["baro_hPa"] = pressure / 4096 if mask & (1<<19) else None
+    return stamp, result
+
+
 if __name__ == "__main__":
     import serial
     parser = argparse.ArgumentParser(description=__doc__)
@@ -44,4 +62,6 @@ if __name__ == "__main__":
     with serial.Serial(args.port, 115200, timeout=2, write_timeout=2) as device:
         version, uid, counters = inspect(device)
         print("Proteus F427 v0.7", version, uid)
+        if tuple(map(int, version.split("."))) >= (0,1,8):
+            print("Snapshot ms, raw ADC counts, logic levels and barometer:", read_inputs(device))
         print("Uptime ms: %d  Queries: %d  CRC errors: %d" % counters)

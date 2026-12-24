@@ -27,8 +27,16 @@ int identity_feed(parser_t *s,uint8_t byte,const uint8_t uid[12],uint8_t out[RES
     int details=!memcmp(s->bytes,info,REQUEST_LEN);
     int health=!memcmp(s->bytes,stats,REQUEST_LEN);
     int core=!memcmp(s->bytes,test,REQUEST_LEN);
-    if(!core && !health && !details && memcmp(s->bytes,query,REQUEST_LEN)) {
-        s->bad_crc=!memcmp(s->bytes,query,REQUEST_LEN-4) || !memcmp(s->bytes,info,REQUEST_LEN-4) || !memcmp(s->bytes,stats,REQUEST_LEN-4) || !memcmp(s->bytes,test,REQUEST_LEN-4);
+    int page=-1;
+    if(s->bytes[0]==0 && s->bytes[1]==8 && !memcmp(s->bytes+2,"TNINPUT",7) &&
+       s->bytes[9]>='0' && s->bytes[9]<='2') {
+        uint8_t expected[4];
+        put32(expected,crc32(s->bytes+2,8));
+        if(!memcmp(expected,s->bytes+10,4)) page=s->bytes[9]-'0';
+        else s->bad_crc=1;
+    }
+    if(page<0 && !core && !health && !details && memcmp(s->bytes,query,REQUEST_LEN)) {
+        s->bad_crc=s->bad_crc || !memcmp(s->bytes,query,REQUEST_LEN-4) || !memcmp(s->bytes,info,REQUEST_LEN-4) || !memcmp(s->bytes,stats,REQUEST_LEN-4) || !memcmp(s->bytes,test,REQUEST_LEN-4);
         if(s->bad_crc) ++s->crc_errors;
         memmove(s->bytes,s->bytes+1,REQUEST_LEN-1);
         s->used=REQUEST_LEN-1;
@@ -44,9 +52,31 @@ int identity_feed(parser_t *s,uint8_t byte,const uint8_t uid[12],uint8_t out[RES
     body[9]=1; // Proteus
     body[10]=1; // F427
     body[12]=7; // PCB 0.7
-    body[14]=1; body[15]=7; // firmware 0.1.7
+    body[14]=1; body[15]=8; // firmware 0.1.8
     memcpy(body+16,"TN01",4); // advertises optional query
-    if(core) {
+    if(page>=0) {
+        static input_frame snapshot;
+        if(!page) {
+            snapshot=(input_frame){0};
+            if(s->inputs) snapshot=*s->inputs;
+        }
+        memset(body,0,32);
+        memcpy(body,s->bytes+2,8);
+        put32(body+8,snapshot.ms);
+        uint32_t mask=s->uptime_ms-snapshot.ms<=500?snapshot.valid:0;
+        put32(body+12,mask);
+        for(unsigned i=0;i<8;i++) {
+            unsigned k=8u*page+i;
+            if(k>=18) break;
+            unsigned raw=mask&(1u<<k)?snapshot.raw[k]:65535;
+            body[16+i*2]=raw>>8;
+            body[17+i*2]=raw;
+        }
+        if(page==2) {
+            put32(body+20,mask&(1u<<18)?snapshot.levels:0);
+            put32(body+24,mask&(1u<<19)?snapshot.pressure:0);
+        }
+    } else if(core) {
         memcpy(body,"TNCORE01",8);
         put32(body+8,63);
         put32(body+12,core_check());
@@ -64,7 +94,7 @@ int identity_feed(parser_t *s,uint8_t byte,const uint8_t uid[12],uint8_t out[RES
         body[14]=15; // USB identity, USB boot request , Tune notes and page lock
         memset(body+15,0,5);
     }
-    memcpy(body+20,uid,12);
+    if(page<0) memcpy(body+20,uid,12);
     uint32_t crc=crc32(body,32);
     for(unsigned i=0;i<4;i++) out[34+i]=(uint8_t)(crc>>(24-8*i));
     return 1;
