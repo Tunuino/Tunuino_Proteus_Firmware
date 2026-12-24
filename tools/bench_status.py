@@ -79,6 +79,7 @@ SOURCES = ("OFF", "D1", "D2", "D3", "D4", "D5", "D6", "VR1", "VR2")
 
 
 PATTERNS = {
+    "CBR1000RR":125,"SPLIT_36_1_1":126,"SPLIT_60_2_2":127,
     "MERCURY_BBC":121, "VOLVO_DJET_4":122, "VOLVO_DJET_6":123, "AUDI_5":124,
     "SINGLE_360": 110,
     "SINGLE_720": 111,
@@ -181,8 +182,8 @@ PATTERNS = {
     "NISSAN_VK56DE_CAM": 102,
     "CHRYSLER_PHASER_v6": 103,
 }
-DUAL = {122,123,124,1, 3, 15, 16, 19, 31, 36, 37, 40, 49, 54, 63, 64}
-OPTIONAL_HOME = {121,110, 112, *range(113,121), 2, 5, 10, 12, 21, 23, 26, 27, 32, 33, 38, 44, 45, 46, 53, 55, 57, 58, 61, 62, 68, 70, 71, 72, 74, 75, 76, 77, 80, 84, 87, 92, 93, 94, 96, 100, 101}
+DUAL = {125,122,123,124,1, 3, 15, 16, 19, 31, 36, 37, 40, 49, 54, 63, 64}
+OPTIONAL_HOME = {126,127,121,110, 112, *range(113,121), 2, 5, 10, 12, 21, 23, 26, 27, 32, 33, 38, 44, 45, 46, 53, 55, 57, 58, 61, 62, 68, 70, 71, 72, 74, 75, 76, 77, 80, 84, 87, 92, 93, 94, 96, 100, 101}
 
 def angle10(value):
     from decimal import Decimal
@@ -252,6 +253,8 @@ if __name__ == "__main__":
     group=parser.add_mutually_exclusive_group()
     group.add_argument("--save-tdc",action="store_true")
     group.add_argument("--use-saved-tdc",action="store_true")
+    parser.add_argument("--crank-teeth",type=int)
+    parser.add_argument("--gap-separation",type=int)
     args = parser.parse_args()
     if args.save_tdc and args.first_tooth_btdc is None:
         parser.error("--save-tdc requires --first-tooth-btdc")
@@ -265,6 +268,13 @@ if __name__ == "__main__":
         parser.error("--flip-cycle requires --first-tooth-btdc")
     if (113<=PATTERNS.get(args.pattern,0)<=120)!=(args.extra_angle is not None):
         parser.error("Use --extra-angle only and always with PLUS patterns")
+    if (args.pattern=="CBR1000RR")!=(args.crank_teeth is not None):
+        parser.error("CBR1000RR requires --crank-teeth")
+    if (args.pattern in ("SPLIT_36_1_1","SPLIT_60_2_2"))!=(args.gap_separation is not None):
+        parser.error("Split gaps require --gap-separation in nominal pitches")
+    if args.pattern in ("CBR1000RR","SPLIT_36_1_1","SPLIT_60_2_2"):
+        args.extra_angle=args.crank_teeth if args.crank_teeth is not None else args.gap_separation
+        if not 1<=args.extra_angle<=180: parser.error("Invalid pattern parameter")
     if args.pattern:
         if args.trigger=="OFF" or args.teeth or args.missing or args.cam_wheel or args.falling or args.home_falling:
             parser.error("Profile defines wheel and edge polarity")
@@ -282,8 +292,8 @@ if __name__ == "__main__":
         parser.error("Select a wheel explicitly")
     with serial.Serial(args.port, 115200, timeout=2, write_timeout=2) as device:
         version, uid, counters = inspect(device)
-        if (args.pattern or args.use_saved_tdc or args.first_tooth_btdc is not None) and tuple(map(int,version.split("."))) < (0,1,14):
-            parser.error("Patterns and TDC require 0.1.14 or later")
+        if (args.pattern or args.use_saved_tdc or args.first_tooth_btdc is not None) and tuple(map(int,version.split("."))) < (0,1,15):
+            parser.error("Patterns and TDC require 0.1.15 or later")
         print("Proteus F427 v0.7", version, uid)
         if tuple(map(int, version.split("."))) >= (0,1,8):
             print("Snapshot ms, raw ADC counts, logic levels and barometer:", read_inputs(device))

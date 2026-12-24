@@ -223,3 +223,10 @@ ID | Signal | Mode | Second channel | Sync edge | Diagnostic mode | Span (deg)
 101 | TT_NISSAN_VK56DE | FOUR_STROKE_SYMMETRICAL_CRANK_SENSOR | false | RiseOnly | optional Home | 180
 102 | TT_NISSAN_VK56DE_CAM | FOUR_STROKE_CAM_SENSOR | false | RiseOnly | cycle | 720
 103 | TT_CHRYSLER_PHASER_v6 | FOUR_STROKE_CAM_SENSOR | false | RiseOnly | cycle | 720
+
+## 0.1.15
+
+TNEX uses the last uint16 as a count for these IDs only.
+
+- 125 [CBR1000RR](https://www.maxxecu.com/webhelp/trigger_system-honda_cbr1000rr.html). --crank-teeth 6..180, rising primary and falling Home. The first rising tooth after the close pair is zero. Requires separate crank intervals for the three Home edges, short spacing less than half each other spacing and a repeated sequence across 720 degrees. No hardware validation.
+- 126 [Mini SPI layout](https://www.maxxecu.com/webhelp/trigger_system-mini_cooper_spi_mk3.html) and 127 [VW TDI layout](https://www.maxxecu.com/webhelp/trigger_system-vw_tdi_60_2_2.html). Experimental 36-1-1 and 60-2-2 geometries. --gap-separation is the measured number of nominal pitches between first teeth following gaps. No factory spacing assumed. Equal half-turn gaps rejected. CLI only.

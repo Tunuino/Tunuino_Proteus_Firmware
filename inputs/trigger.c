@@ -93,6 +93,12 @@ static void pattern_input(decoder *d,const wheel *w,uint32_t now,bool home,bool 
 // Passive speed and reference tracking. No actuator scheduling.
 bool trigger_setup(decoder *d,trig_settings cfg) {
     *d=(decoder){.cfg=cfg};
+    if(cfg.missing==255 && cfg.teeth==125){
+        if(cfg.crank && cfg.crank<=VR2 && cfg.home && cfg.home<=VR2 && cfg.home!=cfg.crank &&
+           cfg.extra>=6 && cfg.extra<=180 && !cfg.cam_wheel && !cfg.falling && cfg.home_falling)
+            return d->report.enabled=true;
+        d->report.fault=TR_CONFIG;return false;
+    }
     if(cfg.missing==255 && cfg.teeth==124){
         if(((cfg.crank==VR1 && cfg.home==VR2)||(cfg.crank==VR2 && cfg.home==VR1)) &&
            cfg.extra>=D1 && cfg.extra<=D6 && !cfg.cam_wheel && !cfg.falling && !cfg.home_falling)
@@ -101,7 +107,15 @@ bool trigger_setup(decoder *d,trig_settings cfg) {
     }
     if(cfg.missing==255){
         const wheel *w=profile(cfg.teeth);
-        if(w && !w->steps){
+        if(w && (cfg.teeth==126 || cfg.teeth==127)){
+            unsigned gap=cfg.teeth==126?1:2, n=w->count+2*gap;
+            if(cfg.extra<=gap || cfg.extra>=n-gap || cfg.extra*2==n){
+                d->report.fault=TR_CONFIG;return false;
+            }
+            for(unsigned i=0;i<w->count;i++) d->spans[i]=3600/n;
+            d->spans[cfg.extra-gap-1]*=gap+1;
+            d->spans[w->count-1]*=gap+1;
+        }else if(w && !w->steps){
             unsigned pitch=3600/(w->count-1),gap=cfg.extra;
             if(!gap || gap>=pitch || (gap>pitch/2?2*gap-pitch:pitch-2*gap)*6<pitch){
                 d->report.fault=TR_CONFIG;return false;
@@ -146,7 +160,7 @@ void trigger_drop(decoder *d,enum trig_fault why) {
 void trigger_tick(decoder *d,uint32_t now) {
     if(!d->seen) return;
     uint32_t wait=500000;
-    if(d->cfg.missing==255 && d->cfg.teeth==124){
+    if(d->cfg.missing==255 && (d->cfg.teeth==124 || d->cfg.teeth==125)){
         if(d->normal) wait=3*d->normal;
     }else if(d->cfg.missing==255){
         if(d->candidate){
@@ -257,11 +271,66 @@ static void decode(decoder *d,uint32_t now,bool home,bool falling) {
     }
 }
 
+// CBR1000RR: even crank, two close Home edges and a third isolated edge.
+// Counts are in crank teeth to avoid treating acceleration as a close pair.
+static void cbr_input(decoder *d,uint32_t now,bool home){
+    trigger_tick(d,now);
+    trig_report *r=&d->report;
+    unsigned cycle=2*d->cfg.extra;
+    if(home){
+        if(!d->seen) return;
+        r->homes++;
+        if(now-d->last<20 || d->home_pending || (d->home_seen && !d->home_slots)){
+            trigger_drop(d,TR_AMBIGUOUS);return;
+        }
+        if(d->home_seen){
+            unsigned gap=d->home_slots;
+            if(d->candidate){
+                if(d->regular>=3 || gap!=d->intervals[d->regular]){
+                    trigger_drop(d,TR_HOME);return;
+                }
+                if(++d->regular==3){d->regular=0;d->home_pending=true;}
+            }else{
+                d->intervals[0]=d->intervals[1];d->intervals[1]=d->intervals[2];
+                d->intervals[2]=gap;
+                if(d->intervals[0]+d->intervals[1]+gap==cycle &&
+                   gap*2<d->intervals[0] && gap*2<d->intervals[1]) d->home_pending=true;
+            }
+        }
+        d->home_slots=0;d->home_seen=true;d->home_time=now;return;
+    }
+    r->edges++;
+    if(d->seen){
+        uint32_t dt=now-d->last;
+        if(dt<20 || (d->home_seen && now-d->home_time<20) ||
+           (d->normal && (dt*4<d->normal*3 || dt*4>d->normal*5))){
+            trigger_drop(d,TR_INTERVAL);return;
+        }
+        d->normal=dt;
+    }
+    d->seen=true;d->last=now;
+    if(d->home_seen && ++d->home_slots>(d->candidate?d->intervals[d->regular]:cycle)){
+        trigger_drop(d,TR_HOME);return;
+    }
+    if(d->home_pending){
+        if(d->candidate && d->slots!=cycle){trigger_drop(d,TR_COUNT);return;}
+        marker(d,now,true);d->slots=0;d->home_pending=false;
+    }
+    if(!d->candidate)return;
+    if(++d->slots>cycle){trigger_drop(d,TR_COUNT);return;}
+    r->tooth=d->slots-1;
+    r->angle10=(r->tooth*7200u+cycle/2)/cycle;
+}
+
 // Position of the most recent matched edge. Zero is the reference preceding
 // Home when a separate single Home pulse establishes the cycle.
 void trigger_sample(decoder *d,uint32_t now,bool home,bool falling) {
     if(d->cfg.missing==255 && d->cfg.teeth==124){
         if(d->report.enabled) audi_input(d,now,home);
+        return;
+    }
+    if(d->cfg.missing==255 && d->cfg.teeth==125){
+        if(d->report.enabled) cbr_input(d,now,home);
         return;
     }
     decode(d,now,home,falling);

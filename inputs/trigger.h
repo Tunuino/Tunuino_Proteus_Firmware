@@ -26,7 +26,7 @@ typedef struct {
     uint32_t last,normal,marker,home_time;
     uint32_t intervals[60],sum;
     uint8_t kinds[60];
-    uint16_t spans[37];
+    uint16_t spans[60];
     unsigned regular,slots,home_slots,home_offset;
     bool seen,candidate,home_seen,home_pending;
 } decoder;

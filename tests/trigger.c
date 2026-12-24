@@ -128,7 +128,35 @@ static void check_special(void){
     assert(!d.report.phase && !d.report.sync);
     puts("PASS: Audi 135, Mercury BBC and D-Jet 4/6");
 }
+static void check_more(void){
+    decoder d;
+    trig_settings cfg={.crank=D1,.home=D2,.teeth=125,.missing=255,.extra=12,.home_falling=true};
+    assert(trigger_setup(&d,cfg));
+    for(unsigned i=0;i<96;i++){
+        trigger_edge(&d,i*1000,false);
+        if(i%24==0 || i%24==2 || i%24==13) trigger_edge(&d,i*1000+300,true);
+        if(i==75) assert(d.report.phase && d.report.rpm==5000 && d.report.angle10==0);
+    }
+    assert(d.report.sync);
+    for(unsigned i=96;i<99;i++) trigger_edge(&d,i*1000,false);
+    assert(!d.report.sync && !d.report.phase);
+    for(unsigned id=126;id<=127;id++){
+        unsigned n=id==126?36:60,gap=id==126?1:2;
+        cfg=(trig_settings){.crank=D1,.teeth=id,.missing=255,.extra=n/2};
+        assert(!trigger_setup(&d,cfg));
+        cfg.extra=11;
+        assert(trigger_setup(&d,cfg));
+        for(unsigned i=0;i<=4*n;i++){
+            unsigned j=i%n;
+            if(j>=n-gap || (j>=11-gap && j<11))continue;
+            trigger_edge(&d,i*(36000/n),false);
+        }
+        assert(d.report.rpm==1667 && d.report.sync && !d.report.phase);
+    }
+    puts("PASS: CBR Home and configurable split gaps");
+}
 int main(void) {
+    check_more();
     check_special();
     check_tdc();
     check_all();
