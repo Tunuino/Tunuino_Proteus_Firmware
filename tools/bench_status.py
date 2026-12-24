@@ -26,6 +26,13 @@ def inspect(port):
     stats = query(port, b"TNSTAT01")
     if stats[:8] != b"TNSTAT01" or stats[20:] != identity[20:]:
         raise ValueError("Unexpected response or UID mismatch")
+    if version >= (0, 1, 7):
+        result = query(port, b"TNCORE01")
+        if result[:8] != b"TNCORE01" or result[20:] != identity[20:]:
+            raise ValueError("Invalid core report")
+        required, passed = struct.unpack(">II", result[8:16])
+        if required != 63 or passed != required:
+            raise ValueError(f"Core self-test failed: {passed:#x}/{required:#x}")
     return ".".join(map(str, version)), identity[20:].hex().upper(), struct.unpack(">III", stats[8:20])
 
 

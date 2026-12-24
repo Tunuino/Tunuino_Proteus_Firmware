@@ -1,6 +1,6 @@
 import ctypes as c
 import pathlib, subprocess, struct, zlib
-subprocess.run(["cc","-Wall","-Wextra","-Werror","-fPIC","-shared","src/identity.c","-o","identity.so"],check=True)
+subprocess.run(["cc","-Wall","-Wextra","-Werror","-fPIC","-shared","src/identity.c","config/engine.c","config/maps.c","-o","identity.so"],check=True)
 lib=c.CDLL(str(pathlib.Path("identity.so").resolve()))
 state=c.create_string_buffer(64)
 response=c.create_string_buffer(38)
@@ -14,7 +14,7 @@ def feed(data):
             replies.append(response.raw)
     return replies
 request=frame(b"TUNUINO?")
-body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,6])+b'TN01'+uid
+body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,7])+b'TN01'+uid
 expected=frame(body)
 for i in range(len(request)):
     bad=bytearray(request)
@@ -24,7 +24,7 @@ assert not feed(frame(b"UNKNOWN?")+request[:5])
 assert feed(request[5:]+request)==[expected,expected]
 print("PASS: framed Tunuino identity, CRC32, UID, noise, fragmentation and consecutive packets")
 
-subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror","-Isrc","tests/status.c","src/identity.c","-o","test-status"],check=True)
+subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror","-Isrc","tests/status.c","src/identity.c","config/engine.c","config/maps.c","-o","test-status"],check=True)
 subprocess.run(["./test-status"],check=True)
 
 info=frame(b"TNINFO01")
@@ -48,7 +48,7 @@ for i in range(len(stat)):
     bad=bytearray(stat)
     bad[i]^=1
     assert not feed(bad)
-assert inspect_board(BenchPort())==("0.1.6",uid.hex().upper(),(0,3,4))
+assert inspect_board(BenchPort())==("0.1.7",uid.hex().upper(),(0,3,4))
 assert feed(info+request)==[frame(b"TNINFO01"+bytes(6)+bytes([15])+bytes(5)+uid),expected]
 print("PASS: TNSTAT01 counters, damaged frames, UID and bench client")
 
@@ -148,3 +148,10 @@ subprocess.run(["./test-egt"],check=True)
 
 subprocess.run(["cc","-Wall","-Wextra","-Werror","-std=c11","config/warnings.c","config/egt.c","tests/warnings.c","-o","test-warnings"],check=True)
 subprocess.run(["./test-warnings"],check=True)
+
+subprocess.run(["cc","-Wall","-Wextra","-Werror","-std=c11","-fsanitize=undefined","-fno-sanitize-recover=all","config/engine.c","config/maps.c","tests/maps.c","-o","test-maps"],check=True)
+subprocess.run(["./test-maps"],check=True)
+core=frame(b"TNCORE01")
+assert not feed(core[:-1]+bytes([core[-1]^1]))
+assert feed(core+request)==[frame(b"TNCORE01"+struct.pack(">III",63,63,0)+uid),expected]
+print("PASS: core self-test USB, bad CRC recovery and identity")

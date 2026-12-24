@@ -1,5 +1,6 @@
 #include "identity.h"
 #include <string.h>
+#include "../config/maps.h"
 
 static uint32_t crc32(const uint8_t *data,size_t len) {
     uint32_t crc=0xffffffffu;
@@ -19,13 +20,15 @@ int identity_feed(parser_t *s,uint8_t byte,const uint8_t uid[12],uint8_t out[RES
     const uint8_t query[REQUEST_LEN]={0,8,'T','U','N','U','I','N','O','?',0x5d,0x9d,6,0x68};
     const uint8_t info[REQUEST_LEN]={0,8,'T','N','I','N','F','O','0','1',0x24,0xcf,0x6a,0x28};
     const uint8_t stats[REQUEST_LEN]={0,8,'T','N','S','T','A','T','0','1',33,118,176,222};
+    const uint8_t test[REQUEST_LEN]={0,8,'T','N','C','O','R','E','0','1',106,216,37,224};
     s->bad_crc=0;
     s->bytes[s->used++]=byte;
     if(s->used<REQUEST_LEN) return 0;
     int details=!memcmp(s->bytes,info,REQUEST_LEN);
     int health=!memcmp(s->bytes,stats,REQUEST_LEN);
-    if(!health && !details && memcmp(s->bytes,query,REQUEST_LEN)) {
-        s->bad_crc=!memcmp(s->bytes,query,REQUEST_LEN-4) || !memcmp(s->bytes,info,REQUEST_LEN-4) || !memcmp(s->bytes,stats,REQUEST_LEN-4);
+    int core=!memcmp(s->bytes,test,REQUEST_LEN);
+    if(!core && !health && !details && memcmp(s->bytes,query,REQUEST_LEN)) {
+        s->bad_crc=!memcmp(s->bytes,query,REQUEST_LEN-4) || !memcmp(s->bytes,info,REQUEST_LEN-4) || !memcmp(s->bytes,stats,REQUEST_LEN-4) || !memcmp(s->bytes,test,REQUEST_LEN-4);
         if(s->bad_crc) ++s->crc_errors;
         memmove(s->bytes,s->bytes+1,REQUEST_LEN-1);
         s->used=REQUEST_LEN-1;
@@ -41,9 +44,14 @@ int identity_feed(parser_t *s,uint8_t byte,const uint8_t uid[12],uint8_t out[RES
     body[9]=1; // Proteus
     body[10]=1; // F427
     body[12]=7; // PCB 0.7
-    body[14]=1; body[15]=6; // firmware 0.1.6
+    body[14]=1; body[15]=7; // firmware 0.1.7
     memcpy(body+16,"TN01",4); // advertises optional query
-    if(health) {
+    if(core) {
+        memcpy(body,"TNCORE01",8);
+        put32(body+8,63);
+        put32(body+12,core_check());
+        put32(body+16,s->uptime_ms);
+    } else if(health) {
         memcpy(body,"TNSTAT01",8);
         put32(body+8,s->uptime_ms);
         put32(body+12,s->accepted);

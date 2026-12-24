@@ -1,9 +1,9 @@
-# Tunuino Proteus 0.7 — USB bench bootloader v1 and firmware 0.1.6
+# Tunuino Proteus 0.7 — USB bench bootloader v1 and firmware 0.1.7
 
 Bench development only, STM32F427ZG and 8 MHz HSE. No engine control. Use an isolated board without loads. This changes the flash layout. Never install on a running vehicle. A verified full backup and independent ROM DFU recovery are prerequisites. Hardware testing is pending.
 
 * First installation: only Proteus-F427-v07-first-install.hex combines loader and application. The two ELF and raw component files are for debugging. Do not write app.bin at flash base.
-* Updates: Tunuino-Proteus-0.1.6.firmware is a Tunuino-specific container, incompatible with MaxxECU files. 
+* Updates: Tunuino-Proteus-0.1.7.firmware is a Tunuino-specific container, incompatible with MaxxECU files. 
 * Sectors 0–1 hold the loader (32 KiB). Sectors 2–4 hold a 512-byte header and up to 97792 bytes of application. The USB loader has no erase operations beyond sector 4. The first-install programmer must avoid mass erase. This does not certify existing calibrations for use with this firmware.
 * The application returns its UID and version via TUNUINO? on CAFE:4001. A framed TUNUINO:BOOT request resets into CAFE:4002 via a one-shot RAM flag. No valid image also selects the loader. USB IDs are for bench use only.
 * In boot mode, send ASCII TNINFO000001 to identify. TNUPDATE followed by little-endian uint32 package size requests staging. Wait for SEND then transfer the package. Wait for READY. Only TNCOMMIT followed by the four CRC bytes from offset 20 initiates programming. Idle timeout before commit is 10 seconds. Success resets the board. Recheck identity after reconnect. CRC32 detects corruption, not authenticity. Use only locally trusted images on an isolated USB connection.
@@ -28,7 +28,7 @@ Hardware reference: https://github.com/Tunuino/proteus/tree/383558bf7ca1c53ad8bb
 
 Use the [MTune engine settings](https://www.maxxecu.com/webhelp/settings-configuration-engine_settings.html) as the functional reference for the independent Tunuino configuration model. [MaxxECU RACE](https://www.maxxecu.com/products/race/) uses a Cortex-M3 plus auxiliary processors. No binary, memory layout, timing performance or peripheral equivalence is assumed for the Proteus Cortex-M4.
 
-The config directory is tested separately and excluded from the USB image. The piston model uses a half-open cycle interval to avoid duplicate events at zero and the end of the cycle. Twelve cylinders is the current Tunuino editor limit. Rotary geometry remains unverified. These checks cover configuration consistency only. Nothing here drives the engine or changes ECU memory.
+The application includes engine.c and maps.c for synthetic checks. Protection models remain host-only. The piston model uses a half-open cycle interval to avoid duplicate events at zero and the end of the cycle. Twelve cylinders is the current Tunuino editor limit. Rotary geometry remains unverified. These checks cover configuration consistency only. Nothing here drives the engine or changes ECU memory.
 
 ## Read-only firmware details
 
@@ -76,7 +76,7 @@ Native EGT power cut is unavailable. External analog amplifiers are separate war
 
 Bench only, no physical warning light. TNWN0001 contains seven signed little-endian 32-bit thresholds in order: RPM, tenths of kPa, tenths of °C (coolant), thousandths of lambda deviation, tenths of injector duty %, whole °C (exhaust), hundredths of volts. Samples use those units except external calibrated EGT readings in tenths of °C. Validity bits correspond to channel indices; EGT validity comes from the external readings. Use strict exceedance. Lambda requires a valid positive target, MAP above 90 kPa and RPM above 1200. EGT requires running state. The lamp request is the OR of current warnings. Missing data does not establish safe operation.
 
-## Read-only USB diagnostics (0.1.6)
+## Read-only USB diagnostics (since 0.1.6)
 
 On an isolated unloaded board, close other serial clients and run
 `python tools/bench_status.py COM5` with pyserial installed and the actual
@@ -86,6 +86,19 @@ The existing identity and TNINFO01 layouts remain unchanged.
 TNSTAT01 uses the same length and CRC framing. The 32-byte body contains
 TNSTAT01, three big-endian uint32 values and the 12-byte UID. Values are
 milliseconds since application start, valid identity/info/status requests
-(including this one), and bad CRCs for recognised headers of those three
-queries. All wrap modulo 2^32 and reset on application restart, not USB
+(including this one), and bad CRCs for recognised headers of those queries plus TNCORE01. All wrap modulo 2^32 and reset on application restart, not USB
 reconnection. These are communication diagnostics, not engine state.
+
+## Firmware 0.1.7 core checks
+
+TNCORE01 returns the eight-byte command, big-endian uint32 required mask,
+passed mask, uptime in ms and UID. Bits 0 to 5 cover derived piston angles,
+duplicate firing order rejection, curve lookup, bilinear lookup, boundary
+clamping and rejection of an invalid cell count. The status client checks
+the result on 0.1.7. This does not measure sensors or validate wiring.
+
+Maps use signed integer units supplied by the caller, ascending axes of
+1 to 32 entries and row-major cells from lowest Y. Clamp outside endpoints.
+Round each X interpolation then Y to the nearest integer, ties towards the
+second point. One Y point represents a curve. This is not a calibration
+file format. No live engine control or calibration writes are enabled.
