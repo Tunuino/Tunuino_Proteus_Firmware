@@ -155,7 +155,42 @@ static void check_more(void){
     }
     puts("PASS: CBR Home and configurable split gaps");
 }
+static void alternating(void){
+    decoder d;
+    trig_settings cfg={.crank=D1,.teeth=128,.missing=255};
+    assert(!trigger_setup(&d,cfg));
+    cfg.home=D1;
+    assert(!trigger_setup(&d,cfg));
+    cfg.home=D2;
+    for(unsigned start=0;start<2;start++){
+        assert(trigger_setup(&d,cfg));
+        uint32_t t=UINT_MAX-8000;
+        for(unsigned j=0;j<20;j++,t+=10000){
+            bool secondary=(start+j)%2;
+            trigger_edge(&d,t,secondary);
+            assert(!d.report.phase);
+            if(j<4)assert(!d.report.sync);
+            if(j>=5){
+                assert(d.report.sync && d.report.rpm==3000);
+                assert(d.report.angle10==(secondary?1800:0));
+            }
+        }
+        trigger_edge(&d,t,!start);
+        assert(!d.report.sync && !d.report.rpm && d.report.losses==1);
+        for(unsigned j=0;j<10;j++)trigger_edge(&d,t+=10000,j%2);
+        assert(d.report.sync && !d.report.phase);
+        trigger_tick(&d,t+500001);
+        assert(!d.report.sync && d.report.fault==TR_TIMEOUT);
+    }
+    assert(trigger_setup(&d,cfg));
+    for(unsigned j=0;j<16;j++)trigger_edge(&d,j*10000,false);
+    assert(!d.report.sync && !d.report.rpm);
+    for(unsigned j=0;j<20;j++)trigger_edge(&d,200000+j*10000+(j%2)*4000,j%2);
+    assert(!d.report.sync && !d.report.phase);
+    puts("PASS: alternating crank, polarity order, rollover, dropout, recovery and bad spacing");
+}
 int main(void) {
+    alternating();
     check_more();
     check_special();
     check_tdc();

@@ -70,6 +70,11 @@ static void pattern_input(decoder *d,const wheel *w,uint32_t now,bool home,bool 
     trigger_tick(d,now);
     if(home && !d->cfg.home) return;
     if(home) d->report.homes++; else d->report.edges++;
+    if(d->cfg.teeth==128){
+        // The secondary is another crank sensor, never a cam reference.
+        if(d->seen && d->home_pending==home){trigger_drop(d,TR_AMBIGUOUS);return;}
+        d->home_pending=home;
+    }
     if(home && !w->dual) {
         if(!d->candidate) return;
         if(now-d->last<20 || (d->home_seen && d->home_slots!=home_count(w))){

@@ -230,3 +230,13 @@ TNEX uses the last uint16 as a count for these IDs only.
 
 - 125 [CBR1000RR](https://www.maxxecu.com/webhelp/trigger_system-honda_cbr1000rr.html). --crank-teeth 6..180, rising primary and falling Home. The first rising tooth after the close pair is zero. Requires separate crank intervals for the three Home edges, short spacing less than half each other spacing and a repeated sequence across 720 degrees. No hardware validation.
 - 126 [Mini SPI layout](https://www.maxxecu.com/webhelp/trigger_system-mini_cooper_spi_mk3.html) and 127 [VW TDI layout](https://www.maxxecu.com/webhelp/trigger_system-vw_tdi_60_2_2.html). Experimental 36-1-1 and 60-2-2 geometries. --gap-separation is the measured number of nominal pitches between first teeth following gaps. No factory spacing assumed. Equal half-turn gaps rejected. CLI only.
+
+## 0.1.16
+
+[Full F11 audit](audit-mtune.md). ID 128 ALTERNATING_TRIG_HOME follows the
+[dual crank layout](https://www.maxxecu.com/webhelp/trigger_system-alternating_trig_home.html).
+TNTR selects two distinct inputs, primary then secondary at 180 degrees.
+Rising edges assumed on both. Requires two complete matching rotations.
+No cycle phase. Reference zero is the primary edge, not measured TDC.
+Explicit selection via --pattern ALTERNATING_TRIG_HOME with --trigger and --home.
+The desktop 0.1.292 selector does not yet send this ID.

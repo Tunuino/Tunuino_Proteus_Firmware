@@ -79,6 +79,7 @@ SOURCES = ("OFF", "D1", "D2", "D3", "D4", "D5", "D6", "VR1", "VR2")
 
 
 PATTERNS = {
+    "ALTERNATING_TRIG_HOME":128,
     "CBR1000RR":125,"SPLIT_36_1_1":126,"SPLIT_60_2_2":127,
     "MERCURY_BBC":121, "VOLVO_DJET_4":122, "VOLVO_DJET_6":123, "AUDI_5":124,
     "SINGLE_360": 110,
@@ -182,7 +183,7 @@ PATTERNS = {
     "NISSAN_VK56DE_CAM": 102,
     "CHRYSLER_PHASER_v6": 103,
 }
-DUAL = {125,122,123,124,1, 3, 15, 16, 19, 31, 36, 37, 40, 49, 54, 63, 64}
+DUAL = {128,125,122,123,124,1, 3, 15, 16, 19, 31, 36, 37, 40, 49, 54, 63, 64}
 OPTIONAL_HOME = {126,127,121,110, 112, *range(113,121), 2, 5, 10, 12, 21, 23, 26, 27, 32, 33, 38, 44, 45, 46, 53, 55, 57, 58, 61, 62, 68, 70, 71, 72, 74, 75, 76, 77, 80, 84, 87, 92, 93, 94, 96, 100, 101}
 
 def angle10(value):
@@ -292,6 +293,8 @@ if __name__ == "__main__":
         parser.error("Select a wheel explicitly")
     with serial.Serial(args.port, 115200, timeout=2, write_timeout=2) as device:
         version, uid, counters = inspect(device)
+        if args.pattern=="ALTERNATING_TRIG_HOME" and tuple(map(int,version.split("."))) < (0,1,16):
+            parser.error("Alternating Trig/Home requires firmware 0.1.16")
         if (args.pattern or args.use_saved_tdc or args.first_tooth_btdc is not None) and tuple(map(int,version.split("."))) < (0,1,15):
             parser.error("Patterns and TDC require 0.1.15 or later")
         print("Proteus F427 v0.7", version, uid)
