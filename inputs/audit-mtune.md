@@ -1,11 +1,11 @@
 # Auditoria de Trigger e Home — Proteus F427 v0.7
 
-Comparação anterior às alterações. MTune 1.162.1 desligado, [Tunuino 0.1.292](https://github.com/Tunuino/Tunuino/blob/9af2ccadcf4807c5d75dc9bca8c83703cbbcb31d/Console/TdcUsb.cs) e [firmware 0.1.15](https://github.com/Tunuino/Tunuino_Proteus_Firmware/tree/b5fe8d293004888e36b8729fb17ab18a48364c82/inputs).
+MTune 1.162.1 desligado, [Tunuino F11](https://github.com/Tunuino/Tunuino/blob/b8263e2699fae6b7a2c02a7c2aa5d9c24766624a/Console/TdcUsb.cs) e firmware 0.1.16.
 Fontes de referência — [sistemas](https://www.maxxecu.com/webhelp/trigger_system.html), [configuração](https://www.maxxecu.com/webhelp/settings-inputs-triggers.html), [perfis e sinais de ensaio](patterns.md).
 
 | Lista | F11 | Parcial | Pendente | Reservado | Total |
 |---|---:|---:|---:|---:|---:|
-| Trigger |14|47|39|10|110|
+| Trigger |17|45|38|10|110|
 | Home |2|20|61|4|87|
 | Multitooth |2|0|6|0|8|
 
@@ -13,17 +13,15 @@ F11 indica um caminho para enviar o seletor de diagnóstico pela operação de P
 
 As 7 tolerâncias e os 3 modos de arranque sem sincronização não são padrões de roda. O seletor de PMS não transmite esses parâmetros. A lista não inclui VVT independente nem valida saídas.
 
-## Alteração posterior
+Para estes três perfis selecionar entradas distintas em Pulse Inputs. Em Alternating, CAM/HOME recebe o segundo sinal de cambota. Nos perfis Mazda NA e EJ20 a ordem interna é definida pelos vetores de referência do firmware. Confirmar polaridade e referência de PMS em bancada antes de qualquer utilização no motor.
 
-O firmware 0.1.16 acrescenta o índice 4 de Trigger como perfil 128 via protocolo e ferramenta de diagnóstico. A tabela mantém a situação inicial para comparação.
-
-| Lista | Índice | Opção | Estado inicial | Observação |
+| Lista | Índice | Opção | Estado | Observação |
 |---|---:|---|---|---|
 | Trigger | 0 | Missingtooth | F11 | Genérico, 1–3 dentes em falta. Home 0 ou 1. |
 | Trigger | 1 | Missingtooth, On cam | F11 | Genérico na árvore de cames, sem Home. |
 | Trigger | 2 | Missingtooth, High compression | Parcial | Genérico sem tolerância específica de compressão elevada. |
 | Trigger | 3 | Multitooth + Home | F11 | Multitooth 0 ou 5. Ver limitações abaixo. |
-| Trigger | 4 | Alternating Trig/Home | Pendente | Sem correspondência confirmada. |
+| Trigger | 4 | Alternating Trig/Home | F11 | 128 · Duas entradas de cambota a 180°, sem fase. Firmware ≥ 0.1.16. |
 | Trigger | 5 | Audi 5 cylinder | F11 | 124 · VR1 e VR2, mais D1–D6 para fase. Flancos ascendentes assumidos. |
 | Trigger | 6 | Arctic Cat Catalyst (development, contact us) | Pendente | Sem correspondência confirmada. |
 | Trigger | 7 | Buell XB9 DDFI2 | Pendente | Sem correspondência confirmada. |
@@ -60,7 +58,7 @@ O firmware 0.1.16 acrescenta o índice 4 de Trigger como perfil 128 via protocol
 | Trigger | 38 | KTM 450/Honda CRF450 | Pendente | Sem correspondência confirmada. |
 | Trigger | 39 | Lotus Elise 910 6+1 (extra tooth after) | Parcial | 116 · Requer ângulo medido. |
 | Trigger | 40 | Maserati Ghibli 222 4v (biturbo with distributor) | Pendente | Sem correspondência confirmada. |
-| Trigger | 41 | Mazda 1.6 MX5/Miata/Eunos | Parcial | 3 · Confirmar canais e polaridade. |
+| Trigger | 41 | Mazda 1.6 MX5/Miata/Eunos | F11 | 3 · Mazda NA, ambos os flancos. CAM/HOME primeiro no pacote, TRIGGER segundo. |
 | Trigger | 42 | Mazda MX5 NB 99-05 (old) | Parcial | 33, 43 · Sem identificação da variante antiga. |
 | Trigger | 43 | Mazda MX5 NB 99-05 | Parcial | 33, 43 · Sinais separados. |
 | Trigger | 44 | Mazda RX8, 2 (Z engines) (36-2-2-2) | Parcial | 23 · Geometria candidata, fase por confirmar. |
@@ -100,7 +98,7 @@ O firmware 0.1.16 acrescenta o índice 4 de Trigger como perfil 128 via protocol
 | Trigger | 78 | Skoda Felicia 1.3 MPi | Pendente | Sem correspondência confirmada. |
 | Trigger | 79 | Subaru/Toyota FA20 | Pendente | Sem correspondência confirmada. |
 | Trigger | 80 | Subaru FA20DIT (WRX) | Pendente | Sem correspondência confirmada. |
-| Trigger | 81 | Subaru EJ20 (early) 6crank+7cam teeth | Parcial | 36 · Modelo de dois sinais, confirmar ordem dos canais. |
+| Trigger | 81 | Subaru EJ20 (early) 6crank+7cam teeth | F11 | 36 · EJ20, flancos ascendentes. CAM/HOME (7) primeiro, TRIGGER (6 por volta) segundo. |
 | Trigger | 82 | Subaru EJ25 (early) 6crank+1cam teeth | Parcial | 94 · Possível referência com Home simples, geometria EJ25 por confirmar. |
 | Trigger | 83 | Subaru EZ30 | F11 | 12 · EZ30. |
 | Trigger | 84 | Subaru 36-2-2-2 (late EJ20) | F11 | 23 · Geometria 36-2-2-2. |
