@@ -78,6 +78,8 @@ def read_calibration(port):
 SOURCES = ("OFF", "D1", "D2", "D3", "D4", "D5", "D6", "VR1", "VR2")
 
 
+PATTERNS = {"GM_7X":5,"SUBARU_EZ30":12,"36_2_2_2":23,"ROVER_K":26,"DODGE_NEON_2003_CRANK":32,"HONDA_K_CRANK_12_1":46,"NISSAN_HR":84,"HONDA_J30A2_24_1_1":87,"JEEP_EVD_36_2_2":92,"SUZUKI_36_2_2":100}
+
 def trigger_status(port, args):
     if args.trigger:
         code = SOURCES.index(args.trigger) | (64 if args.cam_wheel else 0) | (128 if args.falling else 0)
@@ -99,6 +101,7 @@ if __name__ == "__main__":
     import serial
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("port", help="Application CDC port, e.g. COM5")
+    parser.add_argument("--pattern", choices=PATTERNS)
     parser.add_argument("--trigger", choices=SOURCES, help="Override volatile input selection (board default D1)")
     parser.add_argument("--home", choices=SOURCES, default="OFF")
     parser.add_argument("--teeth", type=int, default=0)
@@ -107,10 +110,18 @@ if __name__ == "__main__":
     parser.add_argument("--falling", action="store_true")
     parser.add_argument("--home-falling", action="store_true")
     args = parser.parse_args()
+    if args.pattern:
+        if args.trigger=="OFF" or args.teeth or args.missing or args.home!="OFF" or args.cam_wheel or args.falling or args.home_falling:
+            parser.error("Patterns require a rising primary input alone")
+        args.teeth, args.missing = PATTERNS[args.pattern], 255
+    elif args.missing==255:
+        parser.error("Use --pattern")
     if not args.trigger and (args.teeth or args.missing or args.home!="OFF" or args.cam_wheel or args.falling or args.home_falling):
         args.trigger="D1"
     with serial.Serial(args.port, 115200, timeout=2, write_timeout=2) as device:
         version, uid, counters = inspect(device)
+        if args.pattern and tuple(map(int,version.split("."))) < (0,1,11):
+            parser.error("Patterns require 0.1.11 or later")
         print("Proteus F427 v0.7", version, uid)
         if tuple(map(int, version.split("."))) >= (0,1,8):
             print("Snapshot ms, raw ADC counts, logic levels and barometer:", read_inputs(device))

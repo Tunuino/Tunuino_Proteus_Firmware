@@ -21,6 +21,7 @@ typedef struct {
     trig_settings cfg;
     trig_report report;
     uint32_t last,normal,marker,home_time;
+    uint32_t intervals[32],sum;
     unsigned regular,slots,home_slots,home_offset;
     bool seen,candidate,home_seen,home_pending;
 } decoder;

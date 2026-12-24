@@ -1,8 +1,71 @@
 #include "trigger.h"
 
+// Primary rising-edge intervals in crank degrees. See patterns.md.
+typedef struct { unsigned id,count; uint8_t degrees[32]; } wheel;
+static const wheel profiles[]={
+    {5,7,{60,60,60,60,50,10,60}}, // TT_GM_7X
+    {12,30,{10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,30,10,10,10,10,10,10,10,10,10,30,30,10}}, // TT_SUBARU_EZ30
+    {23,30,{10,10,10,10,10,10,10,10,10,10,10,30,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,30,30,10}}, // TT_36_2_2_2
+    {26,32,{10,10,10,10,10,10,10,10,10,10,10,10,10,20,10,10,20,10,10,10,10,10,10,10,10,10,10,10,10,20,10,20}}, // TT_ROVER_K
+    {32,31,{10,10,10,10,10,10,10,10,10,10,10,10,10,35,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,35}}, // TT_DODGE_NEON_2003_CRANK
+    {46,13,{30,30,30,30,30,30,30,30,30,30,30,10,20}}, // TT_HONDA_K_CRANK_12_1
+    {84,32,{10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,30,10,10,10,10,10,10,10,10,10,30}}, // TT_NISSAN_HR
+    {87,22,{15,15,15,15,15,15,15,15,15,15,15,15,15,15,30,15,15,15,15,15,15,30}}, // TT_HONDA_J30A2_24_1_1
+    {92,32,{10,10,10,10,10,10,10,10,10,10,10,10,10,30,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,30,10}}, // TT_JEEP_EVD_36_2_2
+    {100,32,{10,10,10,10,10,10,10,10,30,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,30,10}}, // TT_SUZUKI_36_2_2
+};
+static const wheel *profile(unsigned id) {
+    for(unsigned i=0;i<sizeof profiles/sizeof *profiles;i++)
+        if(profiles[i].id==id) return profiles+i;
+    return 0;
+}
+static bool fits(uint32_t dt,unsigned degrees,uint32_t period) {
+    // All intervals <=500000 us, at most 32 per turn. Tolerance 1/13.
+    uint32_t expected=period*degrees,actual=dt*360;
+    return (actual>expected?actual-expected:expected-actual)<=expected/13;
+}
+static void patterned(decoder *d,uint32_t dt) {
+    const wheel *w=profile(d->cfg.teeth);
+    if(!w){trigger_drop(d,TR_CONFIG);return;}
+    unsigned n=w->count;
+    if(d->candidate && !fits(dt,w->degrees[d->regular],d->normal)){
+        trigger_drop(d,TR_INTERVAL);return;
+    }
+    d->sum-=d->intervals[d->slots];
+    d->intervals[d->slots]=dt;
+    d->sum+=dt;
+    d->slots=(d->slots+1)%n;
+    if(++d->regular<n) {
+        if(d->report.sync) d->report.tooth=d->regular;
+        return;
+    }
+    // Slide one edge until the entire ordered revolution matches.
+    for(unsigned i=0;i<n;i++) {
+        if(!fits(d->intervals[(d->slots+i)%n],w->degrees[i],d->sum)) {
+            if(d->candidate) trigger_drop(d,TR_INTERVAL);
+            else d->regular=n-1;
+            return;
+        }
+    }
+    d->regular=0;
+    d->normal=d->sum;
+    if(d->candidate) {
+        d->report.period=d->sum;
+        d->report.rpm=(60000000u+d->sum/2)/d->sum;
+        d->report.sync=true;
+        d->report.tooth=0;
+        d->report.fault=TR_OK;
+    }
+    d->candidate=true;
+}
+
 // Passive speed and reference tracking. No actuator scheduling.
 bool trigger_setup(decoder *d,trig_settings cfg) {
     *d=(decoder){.cfg=cfg};
+    if(cfg.missing==255){
+        if(cfg.crank && cfg.crank<=VR2 && !cfg.home && !cfg.cam_wheel && !cfg.home_falling && !cfg.falling && profile(cfg.teeth)) return d->report.enabled=true;
+        d->report.fault=TR_CONFIG;return false;
+    }
     if(!cfg.crank && !cfg.home && !cfg.teeth && !cfg.missing) return true;
     if(cfg.crank && cfg.crank<=VR2 && !cfg.teeth && !cfg.missing && !cfg.home && !cfg.cam_wheel) {
         d->report.enabled=d->report.monitor=true;
@@ -28,7 +91,7 @@ void trigger_drop(decoder *d,enum trig_fault why) {
 }
 void trigger_tick(decoder *d,uint32_t now) {
     if(!d->seen) return;
-    uint32_t wait=d->normal?d->normal*(d->cfg.missing+3):500000;
+    uint32_t wait=d->cfg.missing==255?(d->candidate?d->normal*profile(d->cfg.teeth)->degrees[d->regular]/180:500000):d->normal?d->normal*(d->cfg.missing+3):500000;
     if(wait<20000) wait=20000;
     if(wait>500000) wait=500000;
     if(now-d->last>wait) trigger_drop(d,TR_TIMEOUT);
@@ -84,6 +147,7 @@ void trigger_edge(decoder *d,uint32_t now,bool home) {
     uint32_t dt=now-d->last;
     if(dt<20) {d->report.noise++;return;}
     d->last=now;
+    if(d->cfg.missing==255){ patterned(d,dt);return; }
     const unsigned n=d->cfg.teeth,m=d->cfg.missing;
     bool gap=false;
     if(d->normal) {

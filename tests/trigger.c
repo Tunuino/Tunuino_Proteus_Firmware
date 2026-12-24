@@ -10,7 +10,56 @@ static void rev(decoder *d,uint32_t *t,unsigned us,bool home) {
         trigger_edge(d,*t,false);
     }
 }
+static void check_wheels(void) {
+    static const struct { unsigned id,n,angle[33]; } samples[]={
+        {5,7,{0,60,120,180,240,290,300,360}},
+        {12,30,{0,10,20,30,40,50,60,70,80,90,100,110,120,130,140,150,160,170,200,210,220,230,240,250,260,270,280,290,320,350,360}},
+        {23,30,{0,10,20,30,40,50,60,70,80,90,100,110,140,150,160,170,180,190,200,210,220,230,240,250,260,270,280,290,320,350,360}},
+        {26,32,{0,10,20,30,40,50,60,70,80,90,100,110,120,130,150,160,170,190,200,210,220,230,240,250,260,270,280,290,300,310,330,340,360}},
+        {32,31,{0,10,20,30,40,50,60,70,80,90,100,110,120,130,165,175,185,195,205,215,225,235,245,255,265,275,285,295,305,315,325,360}},
+        {46,13,{0,30,60,90,120,150,180,210,240,270,300,330,340,360}},
+        {84,32,{0,10,20,30,40,50,60,70,80,90,100,110,120,130,140,150,160,170,180,190,200,210,240,250,260,270,280,290,300,310,320,330,360}},
+        {87,22,{0,15,30,45,60,75,90,105,120,135,150,165,180,195,210,240,255,270,285,300,315,330,360}},
+        {92,32,{0,10,20,30,40,50,60,70,80,90,100,110,120,130,160,170,180,190,200,210,220,230,240,250,260,270,280,290,300,310,320,350,360}},
+        {100,32,{0,10,20,30,40,50,60,70,80,110,120,130,140,150,160,170,180,190,200,210,220,230,240,250,260,270,280,290,300,310,320,350,360}},
+    };
+    decoder d;
+    trig_settings cfg={.crank=D1,.missing=255};
+    assert(!trigger_setup(&d,cfg));
+    for(unsigned k=0;k<sizeof samples/sizeof *samples;k++){
+        cfg.teeth=samples[k].id;
+        unsigned n=samples[k].n;
+        for(unsigned j=0;j<sizeof samples/sizeof *samples;j++){
+            assert(trigger_setup(&d,cfg));
+            uint32_t t=UINT_MAX-800;
+            trigger_edge(&d,t,false);
+            unsigned m=samples[j].n;
+            for(unsigned i=0;i<4*m;i++){
+                unsigned p=(i+3)%m;
+                t+=(samples[j].angle[p+1]-samples[j].angle[p])*(100+(i%3));
+                trigger_edge(&d,t,false);
+                assert(!d.report.phase);
+                if(k!=j || i+1<2*n) assert(!d.report.sync);
+            }
+            if(k==j){
+                assert(d.report.sync && d.report.rpm>1600 && d.report.rpm<1700);
+                trigger_edge(&d,t+100,false);
+                assert(!d.report.sync && !d.report.rpm && d.report.losses==1);
+            }
+        }
+        assert(trigger_setup(&d,cfg));
+        for(unsigned i=0;i<=2*n;i++)
+            trigger_edge(&d,36000*(i/n)+100*samples[k].angle[i%n],false);
+        assert(d.report.sync && d.report.rpm==1667);
+        trigger_tick(&d,600000);
+        assert(!d.report.sync && d.report.fault==TR_TIMEOUT);
+    }
+    cfg.home=D2;
+    assert(!trigger_setup(&d,cfg));
+    puts("PASS: trigger manufacturer profiles, cross rejection and timeout");
+}
 int main(void) {
+    check_wheels();
     decoder d;
     trig_settings cfg=proteus_default_trigger();
     assert(cfg.crank==D1 && cfg.home==OFF && !cfg.teeth);
