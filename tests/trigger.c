@@ -107,8 +107,10 @@ static void check_special(void){
     }
     assert(trigger_setup(&d,(trig_settings){.missing=255,.teeth=121,.crank=D1,.home=D2}));
     for(unsigned i=0;i<36;i++){
-        for(unsigned j=0;j<9;j++) trigger_edge(&d,i*6000+j*600,false);
-        if(i%12==3) trigger_edge(&d,i*6000+5000-600,true);
+        for(unsigned j=0;j<9;j++){
+            trigger_edge(&d,i*6000+j*600,false);
+            if(i%12==3 && j==7) trigger_edge(&d,i*6000+4400,true);
+        }
     }
     assert(d.report.phase && d.report.rpm==1667);
     trig_settings cfg={.missing=255,.teeth=124,.crank=VR1,.home=VR2};
