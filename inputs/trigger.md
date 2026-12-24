@@ -30,8 +30,8 @@ Generic wheel modes:
   gap 75..125% of expected gap time, reject edges closer than 20 us.
   Timeout 20..500 ms. RPM is rounded over a complete reference interval.
   Tooth 0 is the first reference edge, not a calibrated angle.
-* [89 optional signal profiles and their phase requirements](patterns.md). No adaptive cranking, extra gap gating, MAP sync,
-  phase offset calibration, unsynchronised start, spark locking or output
+* [Signal profiles, phase requirements and diagnostic TDC offset](patterns.md). No adaptive cranking, extra gap gating, MAP sync,
+  persistent phase offset calibration, unsynchronised start, spark locking or output
   scheduling. The desktop catalogue below is an inventory only.
 
 Wire: framed TNRPM001 returns echo, flags (enabled, rotation, cycle,

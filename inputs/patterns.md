@@ -4,6 +4,46 @@ MTune 1.162.1 disconnected F11: [full lists](trigger.md#decs) verified against t
 
 rusEFI [definitions](https://github.com/rusefi/rusefi/blob/75a8f5d56cd314fd36cb1e2e13909cd5089d3af7/firmware/config/triggers.yaml), [dispatch](https://github.com/rusefi/rusefi/blob/75a8f5d56cd314fd36cb1e2e13909cd5089d3af7/firmware/controllers/trigger/decoders/trigger_structure.cpp), [generated signals](https://github.com/rusefi/rusefi/blob/75a8f5d56cd314fd36cb1e2e13909cd5089d3af7/unit_tests/triggers.txt). 102 dispatch labels, 103 signal records. TT_TOOTHED_WHEEL is parameterized. TT_CUSTOM_1/2 appear in the report only relative to the switch. TT_UNUSED_96 is reserved. The inventory includes cam/VVT and test shapes, not just production crank wheels.
 
+## 0.1.13 — diagnostic TDC reference
+
+[Trigger settings reference](https://maxxecu.com/webhelp/settings-inputs-triggers.html).
+The F11 labels alone do not specify physical tooth placement. These additions
+describe signal geometry, not verified vehicle matches. All use rising edges.
+
+ID | Tool option | Reference
+---|---|---
+110 | SINGLE_360 | single pulse
+111 | SINGLE_720 | single pulse
+112 | POLARIS_6_1 | first edge after double interval
+113 | PLUS_3_BEFORE | 3 equally spaced crank teeth plus one, reference at adjacent regular tooth
+114 | PLUS_4_BEFORE | 4 equally spaced crank teeth plus one, reference at adjacent regular tooth
+115 | PLUS_4_AFTER | 4 equally spaced crank teeth plus one, reference at adjacent regular tooth
+116 | PLUS_6_AFTER | 6 equally spaced crank teeth plus one, reference at adjacent regular tooth
+117 | PLUS_8_BEFORE | 8 equally spaced crank teeth plus one, reference at adjacent regular tooth
+118 | PLUS_8_AFTER | 8 equally spaced crank teeth plus one, reference at adjacent regular tooth
+119 | PLUS_36_BEFORE | 36 equally spaced crank teeth plus one, reference at adjacent regular tooth
+120 | PLUS_36_AFTER | 36 equally spaced crank teeth plus one, reference at adjacent regular tooth
+
+IDs 110–112 use TNTR. For 113–120 use TNEX, packed secondary (high nibble)
+and primary (low nibble), ID, big-endian uint16 extra angle in tenths of a
+degree. Supply --extra-angle as positive separation from the named regular
+tooth. Symmetric or nearly symmetric splits are rejected. Only SINGLE_720
+requires no secondary for cycle recognition. A single pulse cannot identify
+its own shaft speed ratio. Do not select by engine name alone.
+
+Use tools/bench_status.py PORT --first-tooth-btdc DEGREES on an already
+selected profile or alongside --pattern. No default offset. TNTD takes
+big-endian uint16 (0..7199 tenths BTDC), flip byte (0/1), reserved zero.
+Reply byte 8 = 0 unavailable, 1 rotation, 2 cycle. Big-endian words from
+byte 12: last matched edge tenths ATDC, raw tenths, RPM and two edge counters.
+Subtract the supplied angle from the reference-relative edge angle, modulo
+360 or 720 degrees; --flip-cycle shifts by 360 only in cycle mode.
+This is a per-query diagnostic transform, not saved calibration or interpolation
+to current time. For optional Home the reference is the profile origin at or
+preceding Home. For generic even wheels it is the first tooth after Home.
+For complex signatures use the sequence boundary in wheels.inc, not another
+ECU's offset. Actual PMS, shaft identity, phasing and timing remain unverified.
+
 ## Firmware 0.1.12
 
 Volatile diagnostic selection only. Boot and remount still monitor D1 without a wheel.
