@@ -1,0 +1,33 @@
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+
+enum source { OFF, D1,D2,D3,D4,D5,D6,VR1,VR2 };
+enum trig_fault { TR_OK,TR_CONFIG,TR_TIMEOUT,TR_INTERVAL,TR_COUNT,TR_HOME,TR_OVERFLOW,TR_AMBIGUOUS };
+typedef struct {
+    unsigned crank,home,teeth,missing;
+    bool cam_wheel,falling,home_falling;
+} trig_settings;
+static inline trig_settings proteus_default_trigger(void) {
+    return (trig_settings){.crank=D1,.home=OFF};
+}
+typedef struct {
+    uint32_t rpm,period,losses,edges,homes,noise;
+    uint16_t tooth;
+    uint8_t fault;
+    bool enabled,sync,phase,monitor;
+} trig_report;
+typedef struct {
+    trig_settings cfg;
+    trig_report report;
+    uint32_t last,normal,marker,home_time;
+    unsigned regular,slots,home_slots,home_offset;
+    bool seen,candidate,home_seen,home_pending;
+} decoder;
+bool trigger_setup(decoder *d,trig_settings cfg);
+void trigger_edge(decoder *d,uint32_t now,bool home);
+void trigger_tick(decoder *d,uint32_t now);
+void trigger_drop(decoder *d,enum trig_fault reason);
+void capture_init(void);
+const trig_report *capture_poll(void);
+bool capture_configure(trig_settings cfg);

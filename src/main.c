@@ -72,6 +72,7 @@ void tud_umount_cb(void) {
 #ifdef LOADER
     boot_abort();
 #else
+    if(parser.configure) capture_configure(proteus_default_trigger());
     indicators=(indicators_t){0};
     note_reset();
     used=parser.used=pending=0;
@@ -155,6 +156,8 @@ int main(void) {
         for(;;) {}
     }
     inputs_init(ticks);
+    capture_init();
+    parser.configure=capture_configure;
     parser.app_crc=image_crc((const uint8_t*)APP,size);
     // Loader v1 predates a metadata block. Recognise only the published binary.
     if(image_crc((const uint8_t*)0x08000000u,13224)==0x9812e4eeu) parser.boot_version=1;
@@ -166,6 +169,7 @@ int main(void) {
     for(;;) {
         tud_task();
 #ifndef LOADER
+        parser.trigger=capture_poll();
         inputs_poll(ticks);
         parser.inputs=inputs_latest();
         parser.sensors=sensor_latest();

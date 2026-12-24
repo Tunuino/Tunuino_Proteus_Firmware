@@ -15,7 +15,7 @@ static void put32(uint8_t *dst,uint32_t value) {
     for(unsigned i=0;i<4;i++) dst[i]=(uint8_t)(value>>(24-8*i));
 }
 
-// Read-only identity and firmware metadata queries.
+// Diagnostic queries and volatile passive trigger selection.
 int identity_feed(parser_t *s,uint8_t byte,const uint8_t uid[12],uint8_t out[RESPONSE_LEN]) {
     const uint8_t query[REQUEST_LEN]={0,8,'T','U','N','U','I','N','O','?',0x5d,0x9d,6,0x68};
     const uint8_t info[REQUEST_LEN]={0,8,'T','N','I','N','F','O','0','1',0x24,0xcf,0x6a,0x28};
@@ -28,6 +28,16 @@ int identity_feed(parser_t *s,uint8_t byte,const uint8_t uid[12],uint8_t out[RES
     int health=!memcmp(s->bytes,stats,REQUEST_LEN);
     int core=!memcmp(s->bytes,test,REQUEST_LEN);
     int page=-1;
+    bool select=!memcmp(s->bytes+2,"TNTR",4);
+    bool trig=select || !memcmp(s->bytes+2,"TNRPM001",8);
+    if(trig) {
+        uint8_t expected[4];
+        put32(expected,crc32(s->bytes+2,8));
+        if(s->bytes[0] || s->bytes[1]!=8 || memcmp(expected,s->bytes+10,4)) {
+            s->bad_crc=s->bytes[0]==0 && s->bytes[1]==8;
+            trig=false;
+        }
+    }
     int calibrated=!memcmp(s->bytes+2,"TNCAL00",7);
     if(s->bytes[0]==0 && s->bytes[1]==8 && (calibrated || !memcmp(s->bytes+2,"TNINPUT",7)) &&
        s->bytes[9]>='0' && s->bytes[9]<=(calibrated?'5':'2')) {
@@ -36,7 +46,7 @@ int identity_feed(parser_t *s,uint8_t byte,const uint8_t uid[12],uint8_t out[RES
         if(!memcmp(expected,s->bytes+10,4)) page=s->bytes[9]-'0';
         else s->bad_crc=1;
     }
-    if(page<0 && !core && !health && !details && memcmp(s->bytes,query,REQUEST_LEN)) {
+    if(!trig && page<0 && !core && !health && !details && memcmp(s->bytes,query,REQUEST_LEN)) {
         s->bad_crc=s->bad_crc || !memcmp(s->bytes,query,REQUEST_LEN-4) || !memcmp(s->bytes,info,REQUEST_LEN-4) || !memcmp(s->bytes,stats,REQUEST_LEN-4) || !memcmp(s->bytes,test,REQUEST_LEN-4);
         if(s->bad_crc) ++s->crc_errors;
         memmove(s->bytes,s->bytes+1,REQUEST_LEN-1);
@@ -53,9 +63,29 @@ int identity_feed(parser_t *s,uint8_t byte,const uint8_t uid[12],uint8_t out[RES
     body[9]=1; // Proteus
     body[10]=1; // F427
     body[12]=7; // PCB 0.7
-    body[14]=1; body[15]=9; // firmware 0.1.9
+    body[14]=1; body[15]=10; // firmware 0.1.10
     memcpy(body+16,"TN01",4); // advertises optional query
-    if(page>=0 && calibrated) {
+    if(trig) {
+        memset(body,0,32);
+        memcpy(body,s->bytes+2,8);
+        if(select) {
+            uint8_t c=body[4],h=body[5];
+            trig_settings cfg={.crank=c&63,.home=h&127,.teeth=body[6],.missing=body[7],
+                .cam_wheel=(c&64)!=0,.falling=(c&128)!=0,.home_falling=(h&128)!=0};
+            body[8]=s->configure && s->configure(cfg);
+        } else if(s->trigger) {
+            const trig_report *r=s->trigger;
+            body[8]=r->enabled|(r->sync<<1)|(r->phase<<2)|(r->monitor<<3);
+            body[9]=r->fault;
+            body[10]=r->tooth>>8;
+            body[11]=r->tooth;
+            put32(body+12,r->rpm);
+            put32(body+16,r->period);
+            put32(body+20,r->losses);
+            put32(body+24,r->edges);
+            put32(body+28,r->homes);
+        }
+    } else if(page>=0 && calibrated) {
         static sensor_report report;
         if(!page) report=s->sensors?*s->sensors:(sensor_report){0};
         if(!(report.valid|report.missing|report.low|report.high|report.config)) {
@@ -121,7 +151,7 @@ int identity_feed(parser_t *s,uint8_t byte,const uint8_t uid[12],uint8_t out[RES
         body[14]=15; // USB identity, USB boot request , Tune notes and page lock
         memset(body+15,0,5);
     }
-    if(page<0) memcpy(body+20,uid,12);
+    if(!trig && page<0) memcpy(body+20,uid,12);
     uint32_t crc=crc32(body,32);
     for(unsigned i=0;i<4;i++) out[34+i]=(uint8_t)(crc>>(24-8*i));
     return 1;

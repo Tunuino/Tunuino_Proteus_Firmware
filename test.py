@@ -14,7 +14,7 @@ def feed(data):
             replies.append(response.raw)
     return replies
 request=frame(b"TUNUINO?")
-body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,9])+b'TN01'+uid
+body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,10])+b'TN01'+uid
 expected=frame(body)
 for i in range(len(request)):
     bad=bytearray(request)
@@ -48,7 +48,7 @@ for i in range(len(stat)):
     bad=bytearray(stat)
     bad[i]^=1
     assert not feed(bad)
-assert inspect_board(BenchPort())==("0.1.9",uid.hex().upper(),(0,3,4))
+assert inspect_board(BenchPort())==("0.1.10",uid.hex().upper(),(0,3,4))
 assert feed(info+request)==[frame(b"TNINFO01"+bytes(6)+bytes([15])+bytes(5)+uid),expected]
 print("PASS: TNSTAT01 counters, damaged frames, UID and bench client")
 
@@ -178,3 +178,14 @@ for i in range(6):
     assert not feed(data[:-1]+bytes([data[-1]^1]))
     assert feed(request)==[expected]
 print("PASS: calibrated snapshot client and frame recovery")
+
+subprocess.run(["cc","-Wall","-Wextra","-Werror","-std=c11","-fsanitize=undefined","-fno-sanitize-recover=all","tests/trigger.c","inputs/trigger.c","-o","test-trigger"],check=True)
+subprocess.run(["./test-trigger"],check=True)
+from tools.bench_status import trigger_status
+from types import SimpleNamespace
+assert not trigger_status(BenchPort(), SimpleNamespace(trigger=None))["crank_sync"]
+for cmd in (b"TNRPM001", b"TNTR"+bytes([1,0,60,2])):
+    packet=frame(cmd)
+    assert not feed(packet[:-1]+bytes([packet[-1]^1]))
+    assert feed(request)==[expected]
+print("PASS: trigger query, CRC and identity")

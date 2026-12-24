@@ -1,4 +1,4 @@
-"""Read-only diagnostic for one isolated Proteus v0.7 with Tunuino firmware."""
+"""Passive input diagnostic for one isolated Proteus v0.7 with Tunuino firmware."""
 import argparse
 import struct
 import zlib
@@ -75,11 +75,40 @@ def read_calibration(port):
     return stamp, readings
 
 
+SOURCES = ("OFF", "D1", "D2", "D3", "D4", "D5", "D6", "VR1", "VR2")
+
+
+def trigger_status(port, args):
+    if args.trigger:
+        code = SOURCES.index(args.trigger) | (64 if args.cam_wheel else 0) | (128 if args.falling else 0)
+        home = SOURCES.index(args.home) | (128 if args.home_falling else 0)
+        cmd = b"TNTR" + bytes([code, home, args.teeth, args.missing])
+        ack = query(port, cmd)
+        if ack[:8] != cmd or ack[8] != 1:
+            raise ValueError("Unsupported trigger selection")
+    data = query(port, b"TNRPM001")
+    if data[:8] != b"TNRPM001":
+        raise ValueError("Invalid trigger reply")
+    flags, fault, tooth, rpm, period, losses, edges, homes = struct.unpack(">BBH5I", data[8:])
+    return dict(enabled=bool(flags&1), monitor_only=bool(flags&8), crank_sync=bool(flags&2),
+                cycle_sync=bool(flags&4), fault=fault, tooth=tooth, rpm=rpm,
+                reference_us=period, losses=losses, trigger_edges=edges, home_edges=homes)
+
+
 if __name__ == "__main__":
     import serial
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("port", help="Application CDC port, e.g. COM5")
+    parser.add_argument("--trigger", choices=SOURCES, help="Override volatile input selection (board default D1)")
+    parser.add_argument("--home", choices=SOURCES, default="OFF")
+    parser.add_argument("--teeth", type=int, default=0)
+    parser.add_argument("--missing", type=int, default=0)
+    parser.add_argument("--cam-wheel", action="store_true")
+    parser.add_argument("--falling", action="store_true")
+    parser.add_argument("--home-falling", action="store_true")
     args = parser.parse_args()
+    if not args.trigger and (args.teeth or args.missing or args.home!="OFF" or args.cam_wheel or args.falling or args.home_falling):
+        args.trigger="D1"
     with serial.Serial(args.port, 115200, timeout=2, write_timeout=2) as device:
         version, uid, counters = inspect(device)
         print("Proteus F427 v0.7", version, uid)
@@ -87,4 +116,11 @@ if __name__ == "__main__":
             print("Snapshot ms, raw ADC counts, logic levels and barometer:", read_inputs(device))
         if tuple(map(int, version.split("."))) >= (0,1,9):
             print("Calibrated snapshot:", read_calibration(device))
+        if tuple(map(int, version.split("."))) >= (0,1,10):
+            import time
+            print(trigger_status(device, args))
+            args.trigger = None
+            for _ in range(5):
+                time.sleep(.2)
+                print(trigger_status(device, args))
         print("Uptime ms: %d  Queries: %d  CRC errors: %d" % counters)
