@@ -101,7 +101,7 @@ int tdc_saved(unsigned *offset,unsigned *flip){
     *offset=saved[8]*256u+saved[9]; *flip=saved[10];
     return *offset<7200 && *flip<=1;
 }
-void note_reset(void) { have=issued=unlocked=0; }
+void note_reset(void) { maps_discard();have=issued=unlocked=0; }
 static int proof(const uint8_t *body) {
     if(!issued) return 0;
     issued=0;
@@ -139,17 +139,17 @@ static int cylinder_query(uint8_t *b){
     if(!memcmp(b,"TNSCGET1",8)){
         _Static_assert(100+LIVE_PLAN<=1600 && 1600+408<=NOTE_BODY,"plan bounds");
         uint8_t *plan=b+1600;
-        unsigned live=b[139];
-        if(live>1)return 0;
+        unsigned flags=b[139],live=flags&1;
+        if(flags>3)return 0;
         if(live && b[99]!=4 && b[99]!=2 && !schedule_resolve(b+100))return 0;
-        b[139]=0;
+        b[139]=flags&2;
         memset(plan,0,408);
         const trig_report *s=snapshot;
         if((!live || (b[99]!=4 && b[99]!=2)) && s && s->enabled && s->sync && s->rpm && s->fault==TR_OK){
             if(e.type==PISTON_4_STROKE && !s->phase)plan[0]=1;
             else if(!schedule_preview(b+100,plan,&e,s,offset,flip))return 0;
         }
-        b[139]=(uint8_t)live;
+        b[139]=(uint8_t)flags;
         unsigned timed=b[99];
         if(timed>4)return 0;
         if(timed==4)timed_cancel();
@@ -235,6 +235,11 @@ static int access_request(uint8_t *b) {
         }
         return 5;
     }
+    if(!memcmp(b,"TNMAPUT1",8)){
+        if((active && !unlocked) || timed_busy() || !maps_block(b+20))return 0;
+        memset(b+32,0,NOTE_BODY-32);
+        return 9;
+    }
     if(!memcmp(b,"TNCYGET1",8) || !memcmp(b,"TNSCGET1",8))return active && !unlocked?0:cylinder_query(b);
     if(!memcmp(b,"TNTDGET1",8) || !memcmp(b,"TNTDPUT1",8)){
         if(active && !unlocked) return 0;
@@ -303,7 +308,7 @@ int note_feed(uint8_t b,uint32_t now,const uint8_t *uid,uint8_t *out) {
     if(memcmp(body+8,uid,12) || get_be(body+NOTE_BODY)!=image_crc(body,NOTE_BODY)) return -1;
     int ok=access_request(body);
     if(!ok) memset(body+20,0,NOTE_BODY-20);
-    memcpy(body,ok==8?"TNALLIN1":ok==7?"TNOMLIN1":ok==6?"TNOCLIN1":ok==5?"TNOUTMAP":ok==4?"TNSCLIN1":ok==3?"TNCYLIN1":ok==2?"TNPOLI01":ok?"TNNOTE01":"TNERROR1",8);
+    memcpy(body,ok==9?"TNMAPOK1":ok==8?"TNALLIN1":ok==7?"TNOMLIN1":ok==6?"TNOCLIN1":ok==5?"TNOUTMAP":ok==4?"TNSCLIN1":ok==3?"TNCYLIN1":ok==2?"TNPOLI01":ok?"TNNOTE01":"TNERROR1",8);
     uint32_t crc=image_crc(body,NOTE_BODY);
     for(unsigned i=0;i<4;i++) body[NOTE_BODY+i]=(uint8_t)(crc>>(24-8*i));
     memcpy(out,packet,NOTE_PACKET);

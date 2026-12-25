@@ -117,9 +117,9 @@ bool continuous_start(const uint8_t *data,const struct engine_settings *e,
                       const trig_report *r,unsigned offset,unsigned flip){
     if(state==RUNNING)return false;
     engine=*e;zero=offset;reverse=flip;
-    use_sensors=data[39]==1;
+    use_sensors=(data[39]&1)!=0;
     memcpy(inputs,data,use_sensors?LIVE_PLAN:BASE_PLAN);
-    inputs[39]=0;
+    inputs[39]&=2;
     return publish(r,true);
 }
 static void service(void){
@@ -232,3 +232,5 @@ void timed_status(uint8_t *p){
     for(unsigned i=0;i<4;i++)p[4+i]=peak>>(24-8*i);
     release(key);
 }
+
+bool timed_busy(void){return state==RUNNING;}

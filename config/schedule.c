@@ -26,6 +26,46 @@ static void insert(uint8_t *out,unsigned cylinder,unsigned kind,unsigned us){
     p[4]=cylinder;p[5]=kind;p[6]=p[7]=0;
     out[1]++;
 }
+// Three independent axes and surfaces, decoded once, never on the ISR stack.
+#include "../boot/package.h"
+enum { WORDS=3*(2+2*MAP_SIDE+MAP_SIDE*MAP_SIDE) };
+static int32_t bank[WORDS];
+static calibration_map surfaces[3];
+static uint32_t expected,received,checksum;
+static bool ready;
+void maps_discard(void){expected=received=checksum=0;ready=false;}
+static bool validate_bank(void){
+    unsigned at=0;
+    for(unsigned t=0;t<3;t++){
+        if(at+2>expected/4)return false;
+        unsigned nx=bank[at++],ny=bank[at++];
+        if(!nx || nx>MAP_SIDE || !ny || ny>MAP_SIDE ||
+           at+nx+ny+nx*ny>expected/4)return false;
+        calibration_map m={bank+at,bank+at+nx,bank+at+nx+ny,nx,ny,nx*ny};
+        int32_t test;
+        if(m.x[0]<0 || m.y[0]<0 || !map_lookup(&m,0,0,&test))return false;
+        for(unsigned i=0;i<nx*ny;i++)
+            if(m.values[i]<(t==2?-36000:1) || m.values[i]>(t==2?36000:5000))return false;
+        surfaces[t]=m;
+        at+=nx+ny+nx*ny;
+    }
+    return at==expected/4;
+}
+bool maps_block(const uint8_t *p){
+    uint32_t total=read32(p),offset=read32(p+4),crc=read32(p+8);
+    if(!offset){maps_discard();expected=total;checksum=crc;}
+    if(!total || total>sizeof bank || total%4 || total!=expected ||
+       crc!=checksum || offset!=received || offset>=total || ready)return false;
+    unsigned n=total-offset>2000?2000:total-offset;
+    uint8_t *bytes=(uint8_t*)bank;
+    memcpy(bytes+offset,p+12,n);
+    received+=n;
+    if(received<total)return true;
+    if(image_crc(bytes,total)!=crc){maps_discard();return false;}
+    for(unsigned i=0;i<total/4;i++)bank[i]=(int32_t)read32(bytes+4*i);
+    ready=validate_bank();
+    return ready;
+}
 static bool table_value(const uint8_t **src,calibration_map *m,int32_t *values,
                         int32_t min,int32_t max,int32_t rpm,int32_t map,int32_t *result){
     for(size_t i=0;i<m->count;i++){
@@ -51,8 +91,16 @@ bool schedule_preview(const uint8_t *in,uint8_t *out,const struct engine_setting
     if(!cc || cc>100000 || !pa || pa>2000000 || kelvin<100 || kelvin>1000 ||
        !afr || afr>100000 || !flow || flow>100000 || !density || density>5000 ||
        dead>=period || !dwell || dwell>=period || btdc>=cycle || reference>2 ||
-       !nx || !ny || nx>8 || ny>8 || in[39])return false;
-    int32_t x[8],y[8],values[64],ve,lambda,advance;
+       in[39]>2 || in[39]==1)return false;
+    int32_t ve,lambda,advance;
+    if(in[39]==2){
+        if(!ready || nx || ny || read32(in+40)!=checksum ||
+           !map_lookup(surfaces,r->rpm,pa,&ve) ||
+           !map_lookup(surfaces+1,r->rpm,pa,&lambda) ||
+           !map_lookup(surfaces+2,r->rpm,pa,&advance))return false;
+    }else{
+    if(!nx || !ny || nx>8 || ny>8)return false;
+    int32_t x[8],y[8],values[64];
     const uint8_t *src=in+40;
     for(unsigned i=0;i<nx;i++,src+=4)x[i]=(int32_t)read32(src);
     for(unsigned i=0;i<ny;i++,src+=4)y[i]=(int32_t)read32(src);
@@ -60,6 +108,7 @@ bool schedule_preview(const uint8_t *in,uint8_t *out,const struct engine_setting
     if(x[0]<0 || y[0]<0 || !table_value(&src,&m,values,1,5000,r->rpm,pa,&ve) ||
        !table_value(&src,&m,values,1,5000,r->rpm,pa,&lambda) ||
        !table_value(&src,&m,values,-36000,36000,r->rpm,pa,&advance))return false;
+    }
     // Ideal dry air, cylinder volume in cc, VE/lambda/AFR in thousandths.
     double air_mg=(double)pa*cc*ve/(287.05*kelvin*e->cylinders*1000.0);
     double fuel_mg=air_mg*1000000.0/afr/lambda;

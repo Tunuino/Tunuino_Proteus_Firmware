@@ -7,3 +7,5 @@ void timed_cancel(void);
 void timed_edge(uint32_t,const trig_report *);
 bool timed_start(const uint8_t *,const trig_report *,bool);
 void timed_status(uint8_t *);
+
+bool timed_busy(void);

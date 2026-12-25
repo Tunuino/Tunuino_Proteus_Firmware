@@ -221,15 +221,39 @@ def tdc_status(port,offset,flip):
     return dict(last_edge_deg_ATDC=angle/10,reference_deg=raw/10,
                 span_deg=data[8]*360,rpm=rpm,primary=edges,secondary=homes)
 
-def schedule_payload(cfg):
-    x,y=cfg["rpm_axis"],cfg["map_axis_pa"]
-    for axis in (x,y):
-        if not 1<=len(axis)<=8 or sorted(set(axis))!=axis or axis[0]<0:
-            raise ValueError("Invalid preview axis")
-    values=x+y
+def map_data(cfg):
+    encoded=[]
+    extended="maps" in cfg
     for name in ("ve_milli","lambda_milli","advance_cdeg"):
-        if len(cfg[name])!=len(x)*len(y):raise ValueError("Invalid map size")
-        values+=cfg[name]
+        table=cfg["maps"][name] if "maps" in cfg else cfg
+        x,y=table["rpm_axis"],table["map_axis_pa"]
+        for axis in (x,y):
+            if not 1<=len(axis)<=32 or sorted(set(axis))!=axis or axis[0]<0:
+                raise ValueError("Invalid map axis")
+        cells=table["values"] if "maps" in cfg else cfg[name]
+        if len(cells)!=len(x)*len(y):raise ValueError("Invalid map size")
+        extended |= max(len(x),len(y))>8
+        encoded.extend([len(x),len(y)]+x+y+cells)
+    return struct.pack(">%di"%len(encoded),*encoded) if extended else b""
+
+def upload_maps(port,serial,data):
+    crc=zlib.crc32(data)
+    for offset in range(0,len(data),2000):
+        meta=serial+struct.pack(">III",len(data),offset,crc)
+        port.write(frame((b"TNMAPUT1"+meta+data[offset:offset+2000]).ljust(2056,b"\0")))
+        reply=port.read(2062)
+        if reply!=frame((b"TNMAPOK1"+meta).ljust(2056,b"\0")):
+            raise ValueError("Map transfer rejected at byte %d"%offset)
+
+def schedule_payload(cfg):
+    data=map_data(cfg)
+    if data:
+        x=y=[]
+        tail=struct.pack(">I",zlib.crc32(data))
+    else:
+        x,y=cfg["rpm_axis"],cfg["map_axis_pa"]
+        values=x+y+cfg["ve_milli"]+cfg["lambda_milli"]+cfg["advance_cdeg"]
+        tail=struct.pack(">%di"%len(values),*values)
     fields=("displacement_cc","map_pa","iat_kelvin","stoich_milli","flow_cc_min",
             "density_mg_ml","dead_us","dwell_us","injection_btdc_cdeg")
     live="sensors" in cfg
@@ -238,7 +262,7 @@ def schedule_payload(cfg):
             raise ValueError("Remove simulated values when using sensors")
         cfg=dict(cfg,map_pa=0,iat_kelvin=0,dead_us=0,dwell_us=0)
     payload=struct.pack(">9I4B",*(cfg[k] for k in fields),
-                       ("start","center","end").index(cfg["reference"]),len(x),len(y),int(live))+struct.pack(">%di"%len(values),*values)
+                       ("start","center","end").index(cfg["reference"]),len(x),len(y),int(live)+(2 if data else 0))+tail
     if not live:return payload
     spec=cfg["sensors"]
     av,at,rail=spec["map_av"],spec["iat_at"],spec["map_rail"]
@@ -260,6 +284,8 @@ def cylinder_status(port,uid,record,order,stroke,angles=None,preview=None,timed=
     cmd=b"TNCYGET1"+serial+bytes(4)+record+bytes([int(stroke==2),len(order),int(angles is not None)])+bytes(order).ljust(12,bytes(1))
     if angles is not None: cmd+=struct.pack(">"+str(len(order))+"I",*angles)
     if preview is not None:
+        data=map_data(preview)
+        if data and timed not in (2,4):upload_maps(port,serial,data)
         cmd=b"TNSCGET1"+cmd[8:].ljust(91,bytes(1))+bytes([timed])+schedule_payload(preview)
     port.write(frame(cmd.ljust(2056,bytes(1))))
     packet=port.read(2062)
@@ -499,6 +525,7 @@ if __name__ == "__main__":
         if tuple(map(int, version.split("."))) >= (0,1,9):
             print("Calibrated snapshot:", read_calibration(device))
         if args.continuous_test and tuple(map(int,version.split(".")))<(0,1,39):parser.error("Requires firmware 0.1.39")
+        if preview is not None and map_data(preview) and tuple(map(int,version.split(".")))<(0,1,46):parser.error("Extended maps require firmware 0.1.46")
         if preview is not None and "sensors" in preview and tuple(map(int,version.split(".")))<(0,1,45):parser.error("Live inputs require firmware 0.1.45")
         if args.timer_test and tuple(map(int,version.split(".")))<(0,1,38):parser.error("Requires firmware 0.1.38")
         if preview is not None and tuple(map(int,version.split(".")))<(0,1,37):parser.error("Requires firmware 0.1.37")
