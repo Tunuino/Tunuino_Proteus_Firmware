@@ -63,7 +63,7 @@ bool capture_configure(trig_settings cfg) {
     EXTI->PR=mask;
     head=tail=fault=0;
     dec=next;
-    home_bit=route(cfg.home,cfg.home_falling || (cfg.missing==255 && cfg.teeth==178));
+    home_bit=route(cfg.home,cfg.home_falling || (cfg.missing==255 && (cfg.teeth==178 || cfg.teeth==186)));
     cam_bit=0;
     if(cfg.missing==255){
         if(cfg.teeth==124) cam_bit=route(cfg.extra,false);

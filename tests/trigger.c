@@ -744,6 +744,38 @@ static void phase_edges(void){
     }
     puts("PASS: YJ OM501 M42 M42-inverted 6G72 phase edges, loss, re-lock");
 }
+static void viper_gen1(void){
+    const unsigned dt[]={5500,9300,3200};
+    decoder d;
+    trig_settings cfg={.crank=D1,.teeth=186,.missing=255};
+    assert(!trigger_setup(&d,cfg));
+    cfg.home=VR1;assert(!trigger_setup(&d,cfg));
+    cfg.home=D2;
+    for(unsigned slot=0;slot<12;slot++)for(unsigned fault=0;fault<4;fault++){
+        assert(trigger_setup(&d,cfg));
+        uint32_t t=UINT_MAX-15000;
+        unsigned base=0;
+        for(unsigned lap=0;lap<12;lap++){
+            for(unsigned j=0;j<12;j++){
+                trigger_sample(&d,t,false,false);
+                if(lap==5 && !fault){
+                    assert(d.report.phase && d.report.rpm==1667);
+                    if(!j)base=d.report.angle10;
+                    if(j%3==0)assert(d.report.angle10==(base+j*600)%7200);
+                }
+                if(lap!=6 && lap!=7 && j==slot && !(lap<5 && fault==1)){
+                    trigger_sample(&d,t+500,true,!(lap<5 && fault==2));
+                    if(lap<5 && fault==3)trigger_sample(&d,t+1000,true,true);
+                }
+                if(!lap || (lap<5 && fault))assert(!d.report.phase);
+                t+=dt[j%3];
+            }
+            if(lap==7)assert(!d.report.phase);
+        }
+        assert(d.report.phase && d.report.sync);
+    }
+    puts("PASS: Viper Gen1 12 slots, polarity, missing and extra Home, recovery");
+}
 static void paired_loggers(void){
     static const unsigned cam[][10]={
         {0,230,2400,4800},
@@ -789,6 +821,7 @@ static void paired_loggers(void){
     puts("PASS: 3A92 6G75 Tiida relative phase and Home timeout");
 }
 int main(void) {
+    viper_gen1();
     paired_loggers();
     phase_edges();
     relative_phase();

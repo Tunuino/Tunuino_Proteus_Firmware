@@ -1,9 +1,9 @@
-# Tunuino Proteus 0.7 — USB bench bootloader v1 and firmware 0.1.30
+# Tunuino Proteus 0.7 — USB bench bootloader v1 and firmware 0.1.31
 
 Bench development only, STM32F427ZG and 8 MHz HSE. No engine control. Use an isolated board without loads. This changes the flash layout. Never install on a running vehicle. A verified full backup and independent ROM DFU recovery are prerequisites. Hardware testing is pending.
 
 * First installation: only Proteus-F427-v07-first-install.hex combines loader and application. The two ELF and raw component files are for debugging. Do not write app.bin at flash base.
-* Updates: Tunuino-Proteus-0.1.30.firmware is a Tunuino-specific container, incompatible with MaxxECU files.
+* Updates: Tunuino-Proteus-0.1.31.firmware is a Tunuino-specific container, incompatible with MaxxECU files.
 * Sectors 0–1 hold the loader (32 KiB). Sectors 2–4 hold a 512-byte header and up to 97792 bytes of application. The USB loader has no erase operations beyond sector 4. The first-install programmer must avoid mass erase. This does not certify existing calibrations for use with this firmware.
 * The application returns its UID and version via TUNUINO? on CAFE:4001. A framed TUNUINO:BOOT request resets into CAFE:4002 via a one-shot RAM flag. No valid image also selects the loader. USB IDs are for bench use only.
 * In boot mode, send ASCII TNINFO000001 to identify. TNUPDATE followed by little-endian uint32 package size requests staging. Wait for SEND then transfer the package. Wait for READY. Only TNCOMMIT followed by the four CRC bytes from offset 20 initiates programming. Idle timeout before commit is 10 seconds. Success resets the board. Recheck identity after reconnect. CRC32 detects corruption, not authenticity. Use only locally trusted images on an isolated USB connection.
@@ -180,3 +180,6 @@ TNTR 154 Jeep YJ uses VR rising, two groups of four edges per turn (MTune logger
 
 ## 0.1.30 Passive paired diagnostics
 183 3A92: four cam intervals per 720 degrees estimated from MTune scope 2016, using the relative spacing of rusEFI 62, not its repeating 360 degree timing. 184 6G75: seven intervals from logger 1580, distinct from rusEFI 97. Both retain crank 142. 185 Tiida: ten Home intervals estimated from logger 0926 and symmetric crank from 0927 (rusEFI 61). No claim for asymmetric HR or other QR variants. Rising edges only. Require two complete markers in the same slot. Reject late, missing and malformed Home, no VVT tracking. Relative phase only, no cylinder or TDC validation. No actuator scheduling. Synthetic tests only.
+
+## 0.1.31 Viper Gen 1 passive phase candidate
+186 uses rusEFI 96 rising crank edges (180 degree repeat) and a digital D1-D6 falling Home as seen in MTune clip0772. One falling edge per 720 degrees is a hypothesis, absent from the rusEFI crank-only reference. Two markers 12 crank slots apart are required. No Gen 2 assumption, TDC, cylinder identification or outputs. Synthetic tests only.

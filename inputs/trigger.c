@@ -23,6 +23,7 @@ static const wheel *profile(unsigned id) {
     if(id==175) id=165;
     if(id==176) id=161;
     if(id==177) id=58;
+    if(id==186) id=96; // Viper Gen 1, falling digital Home only
     if(id==171) id=96; // Viper V10, no cam
     if(id==172) id=99; // Optispark low-resolution track
     if(id==173) id=66; // G13B five-pulse cam
@@ -179,7 +180,7 @@ static void pattern_input(decoder *d,const wheel *w,uint32_t now,bool home,bool 
     }
     if(home && !w->dual) {
         if(!d->candidate) return;
-        if(d->cfg.teeth==178 && !falling){trigger_drop(d,TR_HOME);return;}
+        if((d->cfg.teeth==178 || d->cfg.teeth==186) && !falling){trigger_drop(d,TR_HOME);return;}
         if((d->cfg.teeth>=179 && d->cfg.teeth<=185) || d->cfg.teeth==176 || d->cfg.teeth==177 || d->cfg.teeth==166 || d->cfg.teeth==168 || d->cfg.teeth==138 || d->cfg.teeth==139 || d->cfg.teeth==143 || d->cfg.teeth==150){
             if(now-d->last<20){trigger_drop(d,TR_AMBIGUOUS);return;}
             if(!cam_marker(d,w,now,falling))return;
@@ -188,6 +189,7 @@ static void pattern_input(decoder *d,const wheel *w,uint32_t now,bool home,bool 
             trigger_drop(d,TR_HOME);return;
         }
         if(d->home_seen) d->report.phase=d->report.sync=true;
+        if(d->cfg.teeth==186 && d->home_seen)d->report.tooth=d->regular;
         d->home_offset=d->regular;
         d->home_seen=true;
         d->home_time=now;
@@ -250,7 +252,7 @@ bool trigger_setup(decoder *d,trig_settings cfg) {
         d->report.fault=TR_CONFIG;return false;
     }
     if(cfg.missing==255){
-        if((cfg.teeth==178 && (cfg.home>D6 || (cfg.crank!=VR1 && cfg.crank!=VR2))) ||
+        if((cfg.teeth==186 && cfg.home>D6) || (cfg.teeth==178 && (cfg.home>D6 || (cfg.crank!=VR1 && cfg.crank!=VR2))) ||
            (cfg.teeth==154 && cfg.crank!=VR1 && cfg.crank!=VR2) ||
            ((cfg.teeth==171 || cfg.teeth==167 || cfg.teeth==156 || cfg.teeth==157) && cfg.home)){
             d->report.fault=TR_CONFIG;return false;
@@ -258,7 +260,7 @@ bool trigger_setup(decoder *d,trig_settings cfg) {
         if(cfg.teeth==149 && (!cfg.home || (cfg.crank!=VR1 && cfg.crank!=VR2))){
             d->report.fault=TR_CONFIG;return false;
         }
-        bool paired=cfg.teeth>=174 && cfg.teeth<=185;
+        bool paired=cfg.teeth>=174 && cfg.teeth<=186;
         if((paired || cfg.teeth==166 || cfg.teeth==168 || cfg.teeth==162 || cfg.teeth==138 || cfg.teeth==139 || cfg.teeth==143 || (cfg.teeth>=150 && cfg.teeth<=152)) && !cfg.home){
             d->report.fault=TR_CONFIG;return false;
         }
