@@ -678,13 +678,13 @@ assert auto_report()[1]==2
 notes.schedule_sample(report,500)
 notes.observe_test(570,0,1)
 for mode in (1,2,3,4,5):
-    notes.cycle_test(490,19,1000,mode)
+    notes.cycle_test(report[0],19,1000,mode)
     assert auto_report()[1]==(5 if mode==5 else 4)
 notes.cycle_test(489,19,1000,0)
 assert auto_report()[1]==4
-notes.cycle_test(490,19,0,0)
+notes.cycle_test(report[0],19,0,0)
 assert auto_report()[1]==8
-notes.cycle_test(490,19,980,0)
+notes.cycle_test(report[0],19,980,0)
 assert auto_report()[1]==0 and auto_report()[6]==980
 notes.observe_test(571,1,1)
 assert auto_report()[1]==3
@@ -694,7 +694,7 @@ notes.observe_test(573,1,0)
 assert auto_report()[1]==3
 notes.observe_test(574,1,1)
 notes.observe_test(575,1,1)
-notes.cycle_test(490,19,1000,0)
+notes.cycle_test(report[0],19,1000,0)
 assert auto_report()[1]==0
 notes.fake_edge(4500,0,0)
 assert auto_report()[1]==3
