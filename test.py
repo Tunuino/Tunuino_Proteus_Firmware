@@ -14,7 +14,7 @@ def feed(data):
             replies.append(response.raw)
     return replies
 request=frame(b"TUNUINO?")
-body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,50])+b'TN01'+uid
+body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,51])+b'TN01'+uid
 expected=frame(body)
 for i in range(len(request)):
     bad=bytearray(request)
@@ -48,7 +48,7 @@ for i in range(len(stat)):
     bad=bytearray(stat)
     bad[i]^=1
     assert not feed(bad)
-assert inspect_board(BenchPort())==("0.1.50",uid.hex().upper(),(0,3,4))
+assert inspect_board(BenchPort())==("0.1.51",uid.hex().upper(),(0,3,4))
 assert feed(info+request)==[frame(b"TNINFO01"+bytes(6)+bytes([15])+bytes(5)+uid),expected]
 print("PASS: TNSTAT01 counters, damaged frames, UID and bench client")
 
@@ -597,6 +597,9 @@ print("PASS: stored maps, schedule reload, idle, stale, limits, interrupted comm
 def auto_report():
     result,out=exchange(frame((b"TNATGET1"+uid).ljust(2056,bytes(1))))
     assert result==2 and frame(out.raw[2:-4])==out.raw and out.raw[2:10]==b'TNATLIN1'
+    assert out.raw[66:70]==b'WBL1'
+    auto_report.live=struct.unpack_from(">4I",out.raw,70)
+    assert auto_report.live[0]==struct.unpack_from(">I",out.raw,22)[0]
     return struct.unpack_from(">11I",out.raw,22)
 from tools.bench_status import wb_io,wb_pack
 def wb_transfer(edit=None,revision=0):
@@ -636,15 +639,17 @@ report=(c.c_uint32*26)()
 report[0]=490;report[1]=3;report[7]=1500;report[8]=2500
 notes.schedule_sample(report,500)
 assert wb_transfer()[2]==dict(ms=490,status=0,map_kpa=80.0,lambda_value=1.05)
-assert auto_report()[1]==4
+assert auto_report()[1]==4 and auto_report.live==(490,0,80000,1050)
 for idx,val,reason in [(7,499,1),(8,4501,2),(6,1,1),(1,0,3),(8,0,2),(7,5000,1)]:
     prev=report[idx];report[idx]=val;report[0]+=1
     notes.schedule_sample(report,500)
     assert wb_transfer()[2]["status"]==reason
     assert auto_report()[1]==2
+    assert auto_report.live[1:]==(reason,0 if reason&1 else 80000,0 if reason&2 else 1050)
     report[idx]=prev
 notes.schedule_sample(report,800)
 assert wb_transfer()[2]["status"]==3
+assert auto_report()[1]==2 and auto_report.live[1:]==(3,0,0)
 report[0]=490
 notes.schedule_sample(report,500)
 notes.tdc_select(key)

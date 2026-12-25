@@ -268,6 +268,8 @@ static int access_request(uint8_t *b) {
         if(active && !unlocked)return 0;
         memset(b+20,0,NOTE_BODY-20);
         autotune_report(b+20,snapshot,timed_busy());
+        memcpy(b+64,"WBL1",4);
+        wb_report(b+68);
         return 11;
     }
     if(!memcmp(b,"TNTMGET1",8)||!memcmp(b,"TNTMPUT1",8)){
