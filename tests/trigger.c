@@ -644,7 +644,60 @@ static void primary_candidates(void){
     }
     puts("PASS: NGC, Viper, LT1 low track, G13B and alternate rejection");
 }
+static void relative_phase(void){
+    static const unsigned crank[][10]={
+        {0,150,600,1200,1800,2400,3000},
+        {0,225,450,900,1350,1800,2250,2700,3150},
+        {0,110,1200,2400},
+        {0,100,200,300,400,500,600,700,800,1100}};
+    static const unsigned cam[][21]={{0},{0},
+        {0,180,360,1260,1440,1620,1800,1980,2160,2480,3620,3800,3980,4160,4780,4960,5140,5320,5500,5980,6160},
+        {0,2400,3600,4000,4800,5200}};
+    const unsigned counts[]={7,9,4,10},marks[]={1,1,21,6};
+    for(unsigned m=0;m<4;m++){
+        decoder d;
+        trig_settings cfg={.crank=D1,.teeth=174+m,.missing=255};
+        assert(!trigger_setup(&d,cfg));cfg.home=D1;
+        assert(!trigger_setup(&d,cfg));cfg.home=D2;
+        unsigned n=counts[m],span=m==3?1200:3600;
+        for(unsigned fault=0;fault<4;fault++)for(unsigned shift=13;shift<700;shift+=200){
+            assert(trigger_setup(&d,cfg));
+            uint32_t base=UINT_MAX-40000;
+            for(unsigned lap=0;lap<12;lap++){
+                unsigned angles[60]={0};
+                for(unsigned a=0;a<7200;a++){
+                    unsigned i=0;
+                    while(i<n && crank[m][i]!=a%span)i++;
+                    if(i<n){
+                        trigger_edge(&d,base+a*10,false);
+                        if(lap==5 && !fault){
+                            assert(d.report.phase && d.report.rpm==1667);
+                            unsigned index=(a/span)*n+i;
+                            angles[index]=d.report.angle10;
+                            if(a>=3600)assert((angles[index-n*3600/span]+3600)%7200==angles[index]);
+                        }
+                    }
+                    if(lap==6 || lap==7)continue;
+                    for(unsigned j=0;j<marks[m];j++){
+                        if(a!=(cam[m][j]+shift)%7200)continue;
+                        if(lap<5 && fault==1)continue;
+                        if(lap<5 && fault==2 && j==0)continue;
+                        trigger_edge(&d,base+a*10,true);
+                        if(lap<5 && fault==3 && !j)trigger_edge(&d,base+a*10+5,true);
+                    }
+                    if(lap<1 || (fault && lap<5))assert(!d.report.phase);
+                }
+                if(lap==7)assert(!d.report.phase);
+                base+=72000;
+            }
+            assert(d.report.phase && d.report.sync);
+            trigger_tick(&d,base+600000);assert(!d.report.phase && !d.report.sync);
+        }
+    }
+    puts("PASS: Lotus GSX VQ30 VQ35 phase, dropout, re-lock and angle halves");
+}
 int main(void) {
+    relative_phase();
     primary_candidates();
     kr_dsm_yh6();
     gm_suzuki();

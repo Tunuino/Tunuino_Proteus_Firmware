@@ -12,6 +12,10 @@ static const wheel profiles[]={
 #include "wheels.inc"
 };
 static const wheel *profile(unsigned id) {
+    if(id==174) id=145;
+    if(id==175) id=165;
+    if(id==176) id=161;
+    if(id==177) id=58;
     if(id==171) id=96; // Viper V10, no cam
     if(id==172) id=99; // Optispark low-resolution track
     if(id==173) id=66; // G13B five-pulse cam
@@ -40,7 +44,7 @@ static bool fits(const decoder *d,const wheel *w,unsigned i,uint32_t dt,unsigned
 static unsigned home_count(const wheel *w) {
     return (7200/w->cycle)*w->count;
 }
-static bool adaptive(unsigned id) { return (id>=144 && id<=148) || id==153 || id==161; }
+static bool adaptive(unsigned id) { return (id>=144 && id<=148) || id==153 || id==161 || id==174 || id==176; }
 // Rotate the search window until the close pair straddles the expected
 // regular tooth. Freeze the inferred geometry until loss of sync.
 static bool split_pitch(decoder *d,unsigned n) {
@@ -49,7 +53,7 @@ static bool split_pitch(decoder *d,unsigned n) {
     bool before=d->cfg.teeth==144 || d->cfg.teeth==147 || d->cfg.teeth==148;
     unsigned shortIndex=before?n-1:0, longIndex=before?n-2:1;
     uint64_t scaled=(uint64_t)d->intervals[(d->slots+shortIndex)%n]*cycle;
-    if(d->cfg.teeth==161 && (scaled*100<(uint64_t)pitch*d->sum*6 ||
+    if((d->cfg.teeth==161 || d->cfg.teeth==176) && (scaled*100<(uint64_t)pitch*d->sum*6 ||
         scaled*100>(uint64_t)pitch*d->sum*13))return false;
     if(d->cfg.teeth==153 && (scaled*10<(uint64_t)pitch*d->sum ||
         scaled*5>(uint64_t)pitch*d->sum))return false;
@@ -115,18 +119,28 @@ static void patterned(decoder *d,const wheel *w,uint32_t dt,unsigned kind) {
 static bool cam_marker(decoder *d,const wheel *crank,uint32_t now){
     static const step krSteps[]={{1800,0},{600,0},{2400,0},{2400,0}};
     static const wheel krCam={4,7200,0,1,0,1,krSteps};
-    const wheel *cam=d->cfg.teeth==166?&krCam:profile(d->cfg.teeth==143?103:(d->cfg.teeth==138 || d->cfg.teeth==150)?43:67);
+    const wheel *cam;
+    switch(d->cfg.teeth){
+        case 166: cam=&krCam;break;
+        case 143: cam=profile(103);break;
+        case 138: case 150: cam=profile(43);break;
+        case 176: cam=profile(60);break;
+        case 177: cam=profile(59);break;
+        default: cam=profile(67);break;
+    }
     if(!d->cam_started){
         d->cam_last=now;d->cam_started=true;return false;
     }
     uint32_t elapsed=now-d->cam_last;
     d->cam_last=now;
     uint32_t period=d->normal*(7200/crank->cycle);
-    unsigned i=d->cam_matches;
+    // Start the VQ30 train at its unique long interval, not a repeated 18 degree gap.
+    unsigned first=d->cfg.teeth==176?9:0;
+    unsigned i=(first+d->cam_matches)%cam->count;
     if(!fits(d,cam,i,elapsed,0,period)){
         if(d->home_seen){trigger_drop(d,TR_HOME);return false;}
         // The first three K-series gaps are identical. Keep a matching prefix.
-        d->cam_matches=fits(d,cam,0,elapsed,0,period)?1:0;
+        d->cam_matches=fits(d,cam,first,elapsed,0,period)?1:0;
         return false;
     }
     if(++d->cam_matches<cam->count)return false;
@@ -144,7 +158,7 @@ static void pattern_input(decoder *d,const wheel *w,uint32_t now,bool home,bool 
     }
     if(home && !w->dual) {
         if(!d->candidate) return;
-        if(d->cfg.teeth==166 || d->cfg.teeth==168 || d->cfg.teeth==138 || d->cfg.teeth==139 || d->cfg.teeth==143 || d->cfg.teeth==150){
+        if(d->cfg.teeth==176 || d->cfg.teeth==177 || d->cfg.teeth==166 || d->cfg.teeth==168 || d->cfg.teeth==138 || d->cfg.teeth==139 || d->cfg.teeth==143 || d->cfg.teeth==150){
             if(now-d->last<20){trigger_drop(d,TR_AMBIGUOUS);return;}
             if(!cam_marker(d,w,now))return;
         }
@@ -221,7 +235,8 @@ bool trigger_setup(decoder *d,trig_settings cfg) {
         if(cfg.teeth==149 && (!cfg.home || (cfg.crank!=VR1 && cfg.crank!=VR2))){
             d->report.fault=TR_CONFIG;return false;
         }
-        if((cfg.teeth==166 || cfg.teeth==168 || cfg.teeth==162 || cfg.teeth==138 || cfg.teeth==139 || cfg.teeth==143 || (cfg.teeth>=150 && cfg.teeth<=152)) && !cfg.home){
+        bool paired=cfg.teeth>=174 && cfg.teeth<=177;
+        if((paired || cfg.teeth==166 || cfg.teeth==168 || cfg.teeth==162 || cfg.teeth==138 || cfg.teeth==139 || cfg.teeth==143 || (cfg.teeth>=150 && cfg.teeth<=152)) && !cfg.home){
             d->report.fault=TR_CONFIG;return false;
         }
         const wheel *w=profile(cfg.teeth);
@@ -245,7 +260,7 @@ bool trigger_setup(decoder *d,trig_settings cfg) {
             d->spans[j+1]=pitch-d->spans[j];
         } else if(cfg.extra){d->report.fault=TR_CONFIG;return false;}
         if(w && cfg.crank && cfg.crank<=VR2 && cfg.home<=VR2 && cfg.home!=cfg.crank &&
-           (w->optional || w->dual==!!cfg.home) && !cfg.cam_wheel && !cfg.home_falling && !cfg.falling)
+           (paired || w->optional || w->dual==!!cfg.home) && !cfg.cam_wheel && !cfg.home_falling && !cfg.falling)
             return d->report.enabled=true;
         d->report.fault=TR_CONFIG;return false;
     }
@@ -599,7 +614,7 @@ void trigger_sample(decoder *d,uint32_t now,bool home,bool falling) {
     unsigned pos=0;
     if(d->cfg.missing==255){
         const wheel *w=profile(d->cfg.teeth);
-        if(w->optional && r->phase)
+        if((w->optional || (d->cfg.teeth>=174 && d->cfg.teeth<=177)) && r->phase)
             pos=((d->home_slots+d->home_offset)/w->count)*w->cycle;
         for(unsigned i=0;i<r->tooth;i++) pos+=span(d,w,i);
     }else{

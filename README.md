@@ -1,9 +1,9 @@
-# Tunuino Proteus 0.7 — USB bench bootloader v1 and firmware 0.1.27
+# Tunuino Proteus 0.7 — USB bench bootloader v1 and firmware 0.1.28
 
 Bench development only, STM32F427ZG and 8 MHz HSE. No engine control. Use an isolated board without loads. This changes the flash layout. Never install on a running vehicle. A verified full backup and independent ROM DFU recovery are prerequisites. Hardware testing is pending.
 
 * First installation: only Proteus-F427-v07-first-install.hex combines loader and application. The two ELF and raw component files are for debugging. Do not write app.bin at flash base.
-* Updates: Tunuino-Proteus-0.1.27.firmware is a Tunuino-specific container, incompatible with MaxxECU files.
+* Updates: Tunuino-Proteus-0.1.28.firmware is a Tunuino-specific container, incompatible with MaxxECU files.
 * Sectors 0–1 hold the loader (32 KiB). Sectors 2–4 hold a 512-byte header and up to 97792 bytes of application. The USB loader has no erase operations beyond sector 4. The first-install programmer must avoid mass erase. This does not certify existing calibrations for use with this firmware.
 * The application returns its UID and version via TUNUINO? on CAFE:4001. A framed TUNUINO:BOOT request resets into CAFE:4002 via a one-shot RAM flag. No valid image also selects the loader. USB IDs are for bench use only.
 * In boot mode, send ASCII TNINFO000001 to identify. TNUPDATE followed by little-endian uint32 package size requests staging. Wait for SEND then transfer the package. Wait for READY. Only TNCOMMIT followed by the four CRC bytes from offset 20 initiates programming. Idle timeout before commit is 10 seconds. Success resets the board. Recheck identity after reconnect. CRC32 detects corruption, not authenticity. Use only locally trusted images on an isolated USB connection.
@@ -171,3 +171,6 @@ TNTR 154 Jeep YJ uses VR rising, two groups of four edges per turn (MTune logger
 
 ## 0.1.27 Experimental primary diagnostics
 170 Hemi/SRT: test the normalized spacing of rusEFI NGC 30 over a crank turn (MTune 36-2-2). This 360 degree interpretation is a hypothesis; it does not assert cam phase or accept the 31-edge Neon 32 sequence. 171 Viper Gen 1 and 2: shared rusEFI 96 timing candidate, RPM only. MTune's different cam wheels are not decoded. 172 GM LT1 low-resolution track only on primary, both edges (rusEFI 99). No 360 slot input or Nissan CAS V3 filtering. 173 Suzuki G13B: candidate five-pulse cam pattern from rusEFI 66, not validated on the modified wheel shown in MTune. All four IDs reject Home and require firmware 0.1.27. Relative indices only. Synthetic tests, no TDC or physical validation.
+
+## 0.1.28 Passive relative phase diagnostics
+174 Lotus 6+1 and 175 GSX1400 8+1 expect one Home rising edge per 720 crank degrees. Lotus single Home is documented; GSX cadence is a hypothesis from a short scope capture. 176 VQ30DE pairs 3+1 with rusEFI 60 (21 pulses). 177 VQ35DE pairs rusEFI 58 with 59 (six pulses), not verified for VR38DETT. Require two complete markers at the same crank slot, reject missing or malformed trains. No VVT tracking, cylinder identification, TDC calibration or actuator scheduling. Synthetic tests only. Original primary-only IDs remain available.
