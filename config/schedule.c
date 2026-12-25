@@ -159,11 +159,17 @@ static bool configured;
 static uint32_t last_adc,engine_ms;
 static unsigned invalid=3;
 static bool seen_adc;
+static uint8_t es[256];
+static bool has_engine;
+static int32_t measured[3];
+static unsigned available;
+static void es_step(void);
 static void wb_step(void);
 void schedule_sample(const sensor_report *s,uint32_t now){
     sample=s;
     sample_now=now;
     wb_step();
+    es_step();
 }
 // 4 byte point count followed by 16 pairs of unsigned big-endian integers.
 // Unlike the VE surface, an electrical curve may never clamp at its ends.
@@ -182,19 +188,26 @@ static bool curve(const uint8_t *p,int32_t input,unsigned ymin,unsigned ymax,int
 bool schedule_resolve(uint8_t *p){
     const uint8_t *cfg=p+BASE_PLAN;
     if(!sample || sample_now-sample->ms>MAX_AGE_MS || memcmp(cfg,"SD01",4))return false;
-    unsigned av=cfg[4],at=cfg[5],rail=cfg[6];
+    unsigned av=cfg[4],at=has_engine && es[136]?es[136]-1:cfg[5],rail=cfg[6];
     if(av>=11 || at<11 || at>14 || rail>2 || cfg[7])return false;
     uint32_t mask=(1u<<av)|(1u<<at)|(1u<<15);
     if((sample->valid&mask)!=mask ||
        ((sample->missing|sample->low|sample->high|sample->config)&mask) ||
        (sample->supply&(5u|(rail?1u<<(rail-1):0u))))return false;
-    int32_t pa=0,mk,dead,dwell,mv=sample->value[15];
+    int32_t pa=0,mk=0,dead,dwell,mv=sample->value[15];
     if(mv<=0 || sample->value[av]<=0 || sample->value[at]<=0 ||
        (configured?(av!=wb[4] || rail!=wb[6] || (invalid&1)):
                        !curve(cfg+8,sample->value[av],1,2000000,&pa)) ||
-       !curve(cfg+140,sample->value[at],100000,1000000,&mk) ||
+       (!(has_engine && es[136]) && !curve(cfg+140,sample->value[at],100000,1000000,&mk)) ||
        !curve(cfg+272,mv,0,1000000,&dead) ||
        !curve(cfg+404,mv,1,1000000,&dwell))return false;
+    if(has_engine){
+        write32(p,read32(es+68));
+        if(es[136]){
+            if(!(available&2))return false;
+            mk=measured[1]*100+273150;
+        }
+    }
     if(configured)pa=(int32_t)feedback.pa;
     write32(p+4,pa);write32(p+8,(mk+500)/1000);
     write32(p+24,dead);write32(p+28,dwell);
@@ -268,7 +281,7 @@ static void reset_motion(void){
 }
 static bool synchronized(const trig_report *r){
     return r && r->enabled && !r->monitor && r->sync && r->phase &&
-           r->fault==TR_OK && r->rpm>=600 && r->rpm<=30000;
+           r->fault==TR_OK && r->rpm>=600 && r->rpm<=30000 && (!has_engine || r->rpm>read32(es+72));
 }
 void autotune_capture(const trig_report *r){
     if(!synchronized(r)){reset_motion();return;}
@@ -342,4 +355,79 @@ void autotune_report(uint8_t *out,const trig_report *r,bool diagnostic){
     write32(out+8,rpm);write32(out+12,pa);write32(out+16,feedback.lambda);
     write32(out+20,target);write32(out+24,feedback.correction);
     write32(out+28,y);write32(out+32,x);write32(out+36,m->values[y*m->nx+x]);write32(out+40,ve_crc);
+}
+
+// ES01: event plan, displacement, cranking threshold, CLT/IAT/TPS.
+// AT channels use resistance in ohms, AV channels millivolts.
+// Output values are signed tenths of degrees C or percent.
+bool es_valid(const uint8_t *p){
+    if(!p || memcmp(p,"ES01",4) || p[67] || !read32(p+68) || read32(p+68)>100000 ||
+       read32(p+72)>65535 || p[7]!=1)return false;
+    struct engine_settings e={.type=p[4],.cylinders=p[5],.mode=p[6],.displacement_cc=read32(p+68)};
+    uint32_t angles[12];
+    memcpy(e.order,p+7,12);
+    for(unsigned i=0;i<12;i++){
+        e.tdc_cdeg[i]=read32(p+19+4*i);
+        if((i>=e.cylinders && e.order[i]) || ((!e.mode || i>=e.cylinders) && e.tdc_cdeg[i]))return false;
+    }
+    if(engine_angles(&e,0,angles)!=CONFIG_VALID)return false;
+    unsigned used=0;
+    for(unsigned j=0;j<3;j++){
+        const uint8_t *q=p+76+j*60;
+        unsigned pin=q[0],n=q[1];
+        if(!pin){for(unsigned k=1;k<60;k++)if(q[k])return false;continue;}
+        if((j==2?pin>11:(pin<12||pin>15)) || (used&(1u<<pin)) ||
+           n<2 || n>7 || q[2] || q[3])return false;
+        used|=1u<<pin;
+        int32_t last=0,dir=0;
+        uint32_t prev=0;
+        for(unsigned i=0;i<n;i++){
+            uint32_t x=read32(q+4+i*8);
+            int32_t y=(int32_t)read32(q+8+i*8);
+            if((i && x<=prev) || (j==2?x>5000:(!x||x>10000000)) ||
+               (j==2?(y<0||y>1000):(y< -1000||y>3000)))return false;
+            if(i==1)dir=y>last?1:-1;
+            if(i && (y-last)*dir<=0)return false;
+            prev=x;last=y;
+        }
+        for(unsigned k=4+n*8;k<60;k++)if(q[k])return false;
+    }
+    return true;
+}
+bool es_matches(const uint8_t *plan){return !has_engine || !memcmp(es+4,plan,63);}
+bool es_accept_wb(const uint8_t *p){
+    return !has_engine || !es[196] || (es[196]!=p[4]+1 && es[196]!=p[5]+1);
+}
+bool es_accept(const uint8_t *p){
+    return es_valid(p) && (!configured || !p[196] || (p[196]!=wb[4]+1 && p[196]!=wb[5]+1));
+}
+void es_load(const uint8_t *p){
+    has_engine=p && es_accept(p);
+    if(has_engine)memcpy(es,p,256);
+    else memset(es,0,256);
+    available=0;reset_motion();
+}
+static void es_step(void){
+    available=0;
+    if(!has_engine || !sample || sample_now-sample->ms>200)return;
+    for(unsigned j=0;j<3;j++){
+        const uint8_t *q=es+76+60*j;
+        if(!q[0])continue;
+        unsigned ch=q[0]-1,bit=1u<<ch;
+        int32_t raw=sample->value[ch];
+        if(!(sample->valid&bit) || ((sample->missing|sample->low|sample->high|sample->config)&bit)
+           || raw<=0 || (j==2 && raw>=5000))continue;
+        for(unsigned i=1;i<q[1];i++){
+            int32_t a=read32(q+8*i-4),b=read32(q+8*i+4);
+            if(raw<a || raw>b)continue;
+            int32_t y=read32(q+8*i),z=read32(q+8*i+8);
+            measured[j]=y+(int64_t)(z-y)*(raw-a)/(b-a);
+            available|=1u<<j;break;
+        }
+    }
+}
+void es_report(uint8_t *out){
+    memcpy(out,"ES01",4);
+    write32(out+4,available);
+    for(unsigned j=0;j<3;j++)write32(out+8+j*4,(available&(1u<<j))?measured[j]:0);
 }

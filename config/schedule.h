@@ -30,3 +30,10 @@ typedef struct {
 void autotune_applied(const control_cycle *cycle);
 void autotune_state(uint8_t *out);
 void autotune_report(uint8_t *out,const trig_report *r,bool diagnostic);
+
+bool es_valid(const uint8_t *p);
+void es_load(const uint8_t *p);
+void es_report(uint8_t *out);
+bool es_matches(const uint8_t *plan);
+bool es_accept_wb(const uint8_t *profile);
+bool es_accept(const uint8_t *p);

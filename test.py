@@ -14,7 +14,7 @@ def feed(data):
             replies.append(response.raw)
     return replies
 request=frame(b"TUNUINO?")
-body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,54])+b'TN01'+uid
+body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,55])+b'TN01'+uid
 expected=frame(body)
 for i in range(len(request)):
     bad=bytearray(request)
@@ -48,7 +48,7 @@ for i in range(len(stat)):
     bad=bytearray(stat)
     bad[i]^=1
     assert not feed(bad)
-assert inspect_board(BenchPort())==("0.1.54",uid.hex().upper(),(0,3,4))
+assert inspect_board(BenchPort())==("0.1.55",uid.hex().upper(),(0,3,4))
 assert feed(info+request)==[frame(b"TNINFO01"+bytes(6)+bytes([15])+bytes(5)+uid),expected]
 print("PASS: TNSTAT01 counters, damaged frames, UID and bench client")
 
@@ -755,3 +755,52 @@ notes.tdc_select(key)
 tdc_io(0,cal(900),True)
 assert all(notes.legacy_intact(b,i) for b in range(2) for i in range(64))
 print("PASS: preserved legacy config, isolated TDC / WB / maps, full banks reject writes")
+
+notes.setup()
+notes.note_reset()
+notes.wb_boot()
+def esp(i,cmd=b'TNESGET1',rev=0,p=b'',tag=b'TNTMLIN1'):
+    result,out=exchange(frame(cmd+uid+struct.pack('<IB',rev,i)+p.ljust(2031,bytes(1))))
+    assert result==2 and frame(out.raw[2:-4])==out.raw and out.raw[2:10]==tag,(cmd,rev,out.raw[:12])
+    if tag!=b'TNERROR1':
+        assert out.raw[26]==i and not any(out.raw[283:-4])
+        return struct.unpack_from('<I',out.raw,22)[0],out.raw[27:283]
+def points(pin,x,y,z,w):
+    return struct.pack('>BBHiiii',pin,2,0,x,y,z,w).ljust(60,bytes(1))
+engine=b'ES01'+bytes([0,4,0,1,3,4,2]).ljust(64,bytes(1))+struct.pack('>II',2000,300)
+es=engine+points(12,100,900,1100,-100)+points(13,100,600,1100,100)+points(3,500,0,4500,1000)
+assert len(es)==256 and esp(3)==(0,bytes(256))
+def stage(i,r,p):return esp(i,b'TNESSET1',r,p,b'TNRMLIN1')
+def commit(i,r,p):return esp(i,b'TNESSAV1',r,p)
+for off,val in [(5,13),(7,4),(136,12),(197,8),(196,13),(6,3)]:
+    bad=bytearray(es);bad[off]=val
+    esp(3,b'TNESSET1',0,bad,b'TNERROR1')
+busy.value=1
+esp(3,b'TNESSET1',0,es,b'TNERROR1')
+busy.value=0
+assert stage(3,0,es)==(0,es)
+assert esp(3)==(0,bytes(256))
+assert commit(3,0,es)==(1,es)
+assert stage(4,1,cal_wb)==(1,cal_wb)
+assert commit(4,1,cal_wb)==(2,cal_wb)
+esp(3,b'TNESSET1',2,es[:196]+bytes([1])+es[197:],b'TNERROR1')
+for i in range(3):assert tm(i,2+i,planes[i])==(3+i,planes[i])
+notes.note_reset()
+notes.wb_boot()
+assert esp(3)==(5,es) and esp(4)==(5,cal_wb)
+assert wb_transfer()[:2]==(5,cal_wb)
+assert tm(0)==(5,planes[0])
+report[0]=1000;report[1]=7|(1<<11)|(1<<12)
+report[9]=2500;report[18]=600;report[19]=600
+notes.schedule_sample(report,1001)
+def readings():
+    result,out=exchange(frame((b"TNATGET1"+uid).ljust(2056,bytes(1))))
+    assert result==2 and out.raw[102:106]==b'ES01'
+    return struct.unpack_from(">4i",out.raw,106)
+assert readings()==(7,400,350,500),readings()
+report[9]=100
+notes.schedule_sample(report,1002)
+assert readings()==(3,400,350,0)
+notes.schedule_sample(report,1201)
+assert readings()==(0,0,0,0)
+print("PASS: ES01 geometry, CLT/IAT/TPS, WB01, reboot, invalid curves and shared maps")
