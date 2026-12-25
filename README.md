@@ -1,9 +1,9 @@
-# Tunuino Proteus 0.7 — USB bench bootloader v1 and firmware 0.1.33
+# Tunuino Proteus 0.7 — USB bench bootloader v1 and firmware 0.1.34
 
 Bench development only, STM32F427ZG and 8 MHz HSE. No engine control. Use an isolated board without loads. This changes the flash layout. Never install on a running vehicle. A verified full backup and independent ROM DFU recovery are prerequisites. Hardware testing is pending.
 
 * First installation: only Proteus-F427-v07-first-install.hex combines loader and application. The two ELF and raw component files are for debugging. Do not write app.bin at flash base.
-* Updates: Tunuino-Proteus-0.1.33.firmware is a Tunuino-specific container, incompatible with MaxxECU files.
+* Updates: Tunuino-Proteus-0.1.34.firmware is a Tunuino-specific container, incompatible with MaxxECU files.
 * Sectors 0–1 hold the loader (32 KiB). Sectors 2–4 hold a 512-byte header and up to 97792 bytes of application. The USB loader has no erase operations beyond sector 4. The first-install programmer must avoid mass erase. This does not certify existing calibrations for use with this firmware.
 * The application returns its UID and version via TUNUINO? on CAFE:4001. A framed TUNUINO:BOOT request resets into CAFE:4002 via a one-shot RAM flag. No valid image also selects the loader. USB IDs are for bench use only.
 * In boot mode, send ASCII TNINFO000001 to identify. TNUPDATE followed by little-endian uint32 package size requests staging. Wait for SEND then transfer the package. Wait for READY. Only TNCOMMIT followed by the four CRC bytes from offset 20 initiates programming. Idle timeout before commit is 10 seconds. Success resets the board. Recheck identity after reconnect. CRC32 detects corruption, not authenticity. Use only locally trusted images on an isolated USB connection.
@@ -189,3 +189,6 @@ Single-edge defaults are shared by capture and synthetic inputs. Reject inconsis
 
 ## 0.1.33 F11 primary diagnostics
 MTune logger / rusEFI interval geometry: 187 Catalyst 2255 / 85 (VR only), 188 EVO X 0479 / 70, 189 QG18 1418 / 101 (17 pulses per 180 degrees, speed only), 190 K12B 1038 / 100 (digital falling per 1040), 191 M15A/KF-VE 1165 / 23. Rising logical input except K12B. Geometry reuse only, no donor TDC offsets, no Home, cam phase or outputs. No physical validation.
+
+## 0.1.34 Passive edge checks
+One per-channel edge mask drives EXTI and validation of sampled levels. Opposite levels on single-edge channels discard sync. Dual-edge templates retain their event order. Mercury BBC 60-1x6 rejects Home in the last, doubled interval of each 60 degree group (MTune Mercury BBC); zero remains the first tooth after the gap preceding Home. No physical polarity, cylinder or TDC inferred from logical edges. No outputs.

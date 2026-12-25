@@ -95,6 +95,42 @@ static void check_tdc(void){
     }
     puts("PASS: TDC, flip, timeout and 11 additional profiles");
 }
+static void reference_polarities(void){
+    // All fixed F11 packet variants, including crank-only alternatives.
+    const unsigned ids[]={128,187,166,6,171,186,39,65,144,162,46,139,168,37,143,
+        154,178,145,174,3,150,138,155,179,121,136,142,183,158,180,159,181,
+        160,182,184,188,156,185,161,176,157,177,189,112,149,135,151,26,111,
+        110,36,152,12,23,95,165,175,190,191,137,122,123,124,125,129,130,131,134,140};
+    for(unsigned i=0;i<sizeof(ids)/sizeof(*ids);i++){
+        unsigned id=ids[i];
+        trig_settings cfg={.crank=D1,.home=D2,.teeth=id,.missing=255,.home_falling=id==125};
+        bool both=id==3 || (id>=158 && id<=160) || (id>=180 && id<=182);
+        unsigned primary=both?3:(id==122 || id==123 || id==190)?2:1;
+        unsigned secondary=id==130?3:(id==125 || id==178 || id==186)?2:primary;
+        assert(trigger_edges(cfg,false)==primary && trigger_edges(cfg,true)==secondary);
+    }
+    for(unsigned f=0;f<4;f++){
+        trig_settings cfg={.crank=D1,.home=D2,.teeth=60,.missing=2,.falling=f&1,.home_falling=f>>1};
+        assert(trigger_edges(cfg,false)==1+(f&1) && trigger_edges(cfg,true)==1+(f>>1));
+    }
+    decoder d;
+    for(unsigned slot=0;slot<9;slot++){
+        assert(trigger_setup(&d,(trig_settings){.missing=255,.teeth=121,.crank=D1,.home=D2}));
+        for(unsigned i=0;i<40;i++)for(unsigned j=0;j<9;j++){
+            unsigned t=i*6000+j*600;
+            trigger_edge(&d,t,false);
+            if(i%12==3 && j==slot){
+                trigger_edge(&d,t+300,true);
+                if(slot==8)assert(!d.report.phase && d.report.fault==TR_AMBIGUOUS);
+            }
+            if(slot<8 && i>=28){
+                assert(d.report.phase && d.report.angle10==((i-3)%12)*600+j*60);
+            }
+        }
+        assert(d.report.phase==(slot<8));
+    }
+    puts("PASS: F11 edge masks, Mercury reference and excluded gap");
+}
 static void check_special(void){
     decoder d;
     for(unsigned id=122;id<=123;id++){
@@ -893,6 +929,7 @@ static void paired_loggers(void){
 }
 int main(void) {
     primary_loggers();
+    reference_polarities();
     reference_edges();
     viper_gen1();
     paired_loggers();

@@ -187,6 +187,8 @@ static void pattern_input(decoder *d,const wheel *w,uint32_t now,bool home,bool 
     }
     if(home && !w->dual) {
         if(!d->candidate) return;
+        // BBC 60-1x6: the interval after the ninth edge spans the missing tooth.
+        if(d->cfg.teeth==121 && d->regular==8){trigger_drop(d,TR_AMBIGUOUS);return;}
         if((d->cfg.teeth>=179 && d->cfg.teeth<=185) || d->cfg.teeth==176 || d->cfg.teeth==177 || d->cfg.teeth==166 || d->cfg.teeth==168 || d->cfg.teeth==138 || d->cfg.teeth==139 || d->cfg.teeth==143 || d->cfg.teeth==150){
             if(now-d->last<20){trigger_drop(d,TR_AMBIGUOUS);return;}
             if(!cam_marker(d,w,now,falling))return;
@@ -389,11 +391,18 @@ static void home_edge(decoder *d,uint32_t now) {
     d->home_offset=d->report.tooth;
     d->home_slots=0;
 }
-// Single-edge defaults shared by EXTI and synthetic edges. Both-edge
-// profiles still require explicit levels via trigger_sample.
+// Bit 0 rising, bit 1 falling. Used by EXTI and by sampled-level validation.
+unsigned trigger_edges(trig_settings cfg,bool home){
+    if(cfg.missing==255){
+        if(home && (cfg.teeth==178 || cfg.teeth==186))return 2;
+        if(home && cfg.teeth==130)return 3;
+        unsigned edges=pattern_edges(cfg);
+        if(edges)return edges;
+    }
+    return (home?cfg.home_falling:cfg.falling)?2:1;
+}
 bool trigger_falling(trig_settings cfg,bool home){
-    if(cfg.missing==255 && home && (cfg.teeth==178 || cfg.teeth==186))return true;
-    return (home?cfg.home_falling:cfg.falling) || pattern_edges(cfg)==2;
+    return trigger_edges(cfg,home)==2;
 }
 void trigger_edge(decoder *d,uint32_t now,bool home) {
     trigger_sample(d,now,home,trigger_falling(d->cfg,home));
@@ -641,10 +650,8 @@ static void compression_input(decoder *d,uint32_t now,bool home){
 // Position of the most recent matched edge. Zero is the reference preceding
 // Home when a separate single Home pulse establishes the cycle.
 void trigger_sample(decoder *d,uint32_t now,bool home,bool falling) {
-    if(d->report.enabled && d->cfg.missing==255 &&
-       (d->cfg.teeth==125 || d->cfg.teeth==178 || d->cfg.teeth==186 ||
-        d->cfg.teeth==39 || d->cfg.teeth==65) &&
-       (!home || d->cfg.home) && falling!=trigger_falling(d->cfg,home)){
+    if(d->report.enabled && (!home || d->cfg.home) &&
+       !(trigger_edges(d->cfg,home)&(falling?2u:1u))){
         trigger_drop(d,home?TR_HOME:TR_INTERVAL);return;
     }
     if(d->cfg.missing==255 && d->cfg.teeth==140){
@@ -665,7 +672,6 @@ void trigger_sample(decoder *d,uint32_t now,bool home,bool falling) {
     }
     if(d->report.enabled && d->cfg.missing==255 && primary_logger(d->cfg.teeth)){
         if(home)return;
-        if(falling!=(d->cfg.teeth==190)){trigger_drop(d,TR_INTERVAL);return;}
         // Normalize the captured active edge to the geometry template.
         falling=false;
     }

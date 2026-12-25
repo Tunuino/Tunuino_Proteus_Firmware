@@ -43,13 +43,13 @@ void capture_init(void) {
     NVIC_EnableIRQ(EXTI15_10_IRQn);
     capture_configure(proteus_default_trigger());
 }
-static uint32_t route(unsigned source,bool falling) {
+static uint32_t route(unsigned source,unsigned edges) {
     if(!source) return 0;
     unsigned line=lines[source],shift=4*(line%4),port=source==D1?2:4;
     uint32_t bit=1u<<line;
     SYSCFG->EXTICR[line/4]=(SYSCFG->EXTICR[line/4]&~(15u<<shift))|(port<<shift);
-    EXTI->RTSR=(EXTI->RTSR&~bit)|(falling?0:bit);
-    EXTI->FTSR=(EXTI->FTSR&~bit)|(falling?bit:0);
+    EXTI->RTSR=(EXTI->RTSR&~bit)|((edges&1)?bit:0);
+    EXTI->FTSR=(EXTI->FTSR&~bit)|((edges&2)?bit:0);
     return bit;
 }
 bool capture_configure(trig_settings cfg) {
@@ -63,21 +63,13 @@ bool capture_configure(trig_settings cfg) {
     EXTI->PR=mask;
     head=tail=fault=0;
     dec=next;
-    home_bit=route(cfg.home,trigger_falling(cfg,true));
+    home_bit=route(cfg.home,trigger_edges(cfg,true));
     cam_bit=0;
     if(cfg.missing==255){
-        if(cfg.teeth==124) cam_bit=route(cfg.extra,false);
-        if(cfg.teeth==134) cam_bit=route(cfg.extra>>8,false);
-        if(cfg.teeth==130) EXTI->FTSR|=home_bit;
+        if(cfg.teeth==124) cam_bit=route(cfg.extra,1);
+        if(cfg.teeth==134) cam_bit=route(cfg.extra>>8,1);
     }
-    mask=cam_bit|home_bit|route(cfg.crank,trigger_falling(cfg,false));
-    unsigned mode=pattern_edges(cfg);
-    if(mode){
-        uint32_t selected=mode==3?mask:mask&~home_bit;
-        if(mode==2) selected=mask;
-        if(mode&2) EXTI->FTSR|=selected;
-        if(mode==2) EXTI->RTSR&=~selected;
-    }
+    mask=cam_bit|home_bit|route(cfg.crank,trigger_edges(cfg,false));
     EXTI->PR=mask;
     EXTI->IMR|=mask;
     __set_PRIMASK(saved);
