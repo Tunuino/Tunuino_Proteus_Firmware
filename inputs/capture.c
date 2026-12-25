@@ -90,6 +90,7 @@ const trig_report *capture_poll(void) {
         tail=(tail+1)&127;
         if(cam) audi_input(&dec,t,2);
         else trigger_sample(&dec,t,home,falling);
+        timed_edge(dec.last,&dec.report);
     }
     // Snapshot the queue boundary atomically. Never replay a stale tail after loss.
     uint32_t saved=__get_PRIMASK();

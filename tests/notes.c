@@ -30,3 +30,8 @@ void sim_anchor(void){
     trig_report r={.enabled=true,.sync=true,.phase=true,.rpm=1000};
     timed_edge(0xfffff000u,&r);
 }
+
+void sim_tooth(uint32_t t,unsigned pos,unsigned rpm,int phase){
+    trig_report r={.enabled=true,.sync=true,.phase=phase,.rpm=rpm,.angle10=pos};
+    timed_edge(t,&r);
+}

@@ -14,7 +14,7 @@ def feed(data):
             replies.append(response.raw)
     return replies
 request=frame(b"TUNUINO?")
-body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,38])+b'TN01'+uid
+body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,39])+b'TN01'+uid
 expected=frame(body)
 for i in range(len(request)):
     bad=bytearray(request)
@@ -48,7 +48,7 @@ for i in range(len(stat)):
     bad=bytearray(stat)
     bad[i]^=1
     assert not feed(bad)
-assert inspect_board(BenchPort())==("0.1.38",uid.hex().upper(),(0,3,4))
+assert inspect_board(BenchPort())==("0.1.39",uid.hex().upper(),(0,3,4))
 assert feed(info+request)==[frame(b"TNINFO01"+bytes(6)+bytes([15])+bytes(5)+uid),expected]
 print("PASS: TNSTAT01 counters, damaged frames, UID and bench client")
 
@@ -301,6 +301,40 @@ for base in (0xfffff000,):
     assert status==dict(timer="done",executed=16,total=16,max_late_us=3,sync_state=2),status
     assert times==sorted(times) and len(times)<16 and 120000 in times,times
 print("PASS: TIM2 simulated rollover, simultaneous events, cancellation, busy and latency")
+pins=c.c_uint32.in_dll(notes,"sim_pins")
+def tooth(t,n,rpm=1000,phase=1):
+    sim.value=t
+    notes.sim_tooth(t,(4500+60*n)%7200,rpm,phase)
+def advance_clock(t):
+    while target.value and target.value<=t:
+        sim.value=target.value
+        notes.TIM2_IRQHandler()
+    sim.value=t
+tooth(0,0)
+assert timer(3)["timer"]=="running"
+for n in range(1,361):
+    advance_clock(1000*n)
+    tooth(1000*n,n)
+status=timer(2)
+assert status["timer"]=="running" and status["teeth"]==361 and status["events"]==47,status
+for n in range(1,121):
+    t=360000+990*n
+    advance_clock(t)
+    tooth(t,n,1010)
+assert timer(2)["timer"]=="running"
+tooth(t+1,121,1010,0)
+assert pins.value==0 and timer(2)["timer"]=="sync_lost"
+tooth(500000,0)
+assert timer(3)["timer"]=="running"
+advance_clock(520000)
+assert timer(2)["timer"]=="sync_lost" and not pins.value
+tooth(600000,0)
+assert timer(3)["timer"]=="running"
+for n in range(1,502):
+    advance_clock(600000+n*1000)
+    tooth(600000+n*1000,n)
+assert timer(2)["timer"]=="sync_lost" and not pins.value
+print("PASS: continuous TIM2 cycles, speed variation, phase loss, edge and lease timeout")
 notes.fake_edge(4500,0,1)
 assert preview()=="720 degree phase required"
 notes.fake_edge(4500,1,0)

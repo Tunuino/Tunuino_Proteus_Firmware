@@ -37,7 +37,110 @@ static uint32_t edge;
 static uint32_t be(const uint8_t *p){
     return (uint32_t)p[0]<<24|(uint32_t)p[1]<<16|(uint32_t)p[2]<<8|p[3];
 }
+#include <string.h>
+static void finish(unsigned result);
+void timed_cancel(void);
+#include "../config/schedule.h"
+#include "outputs.h"
+typedef struct { uint32_t start,width,stop; } slot;
+static slot slots[24],prediction[24];
+static struct engine_settings engine;
+static uint8_t inputs[872],image[408];
+static unsigned zero,reverse,nslots;
+static volatile uint32_t interval,deadline,expiry,updates,executed;
+static volatile bool stream;
+static void service(void);
+static bool calculate(const trig_report *r){
+    if(!schedule_preview(inputs,image,&engine,r,zero,reverse))return false;
+    for(unsigned i=0;i<image[1];i++){
+        const uint8_t *p=image+24+8*i;
+        if(p[5]&1)continue;
+        unsigned k=(p[4]-1)*2+p[5]/2;
+        prediction[k].start=edge+be(p);
+        prediction[k].width=be(image+(p[5]?12:8));
+    }
+    return true;
+}
+static bool publish(const trig_report *r,bool initial){
+    if(!calculate(r)){timed_cancel();return false;}
+    unsigned key=lock();
+    uint32_t now=clock_us(),period=be(image+4);
+    if((!initial && (state!=RUNNING || !stream)) || now-edge>=20000 ||
+       (!initial && ((int32_t)(now-deadline)>=0 || (int32_t)(now-expiry)>=0))){
+        if(state==RUNNING)finish(SYNC_LOST);
+        release(key);return false;
+    }
+    if(initial){
+        nslots=2*engine.cylinders;
+        need_phase=engine.type==PISTON_4_STROKE;
+        losses=r->losses;
+        channels=count=index_next=updates=executed=peak=0;
+        stream=true;state=RUNNING;
+    }
+    interval=period;deadline=edge+20000;if(initial)expiry=now+500000;
+    for(unsigned k=0;k<nslots;k++){
+        slot *s=slots+k;
+        uint32_t target=prediction[k].start;
+        if(initial){
+            if((int32_t)(target-now)<=100)target+=period;
+        }else{
+            // Match the nearest cycle to the outstanding start. Do not replay
+            // an already dispatched event when an angle crosses zero.
+            int32_t diff=(int32_t)(target-s->start);
+            if(diff>(int32_t)(period/2))target-=period;
+            if(diff<-(int32_t)(period/2))target+=period;
+            if((int32_t)(s->start-now)<=100)continue;
+            if((int32_t)(target-now)<-100){finish(LATE);release(key);return false;}
+        }
+        s->start=target;s->width=prediction[k].width;
+        if((channels&(1u<<k)) && (k&1)){
+            // Advance can shorten a charge, never extend the original dwell.
+            uint32_t spark=target-period+s->width;
+            if((int32_t)(spark-s->stop)<0)s->stop=spark;
+        }
+    }
+    updates++;
+    service();
+    release(key);
+    return state==RUNNING;
+}
+bool continuous_start(const uint8_t *data,const struct engine_settings *e,
+                      const trig_report *r,unsigned offset,unsigned flip){
+    if(state==RUNNING)return false;
+    engine=*e;zero=offset;reverse=flip;
+    memcpy(inputs,data,sizeof inputs);
+    return publish(r,true);
+}
+static void service(void){
+    disable_compare();
+    uint32_t now=clock_us(),next=deadline;
+    if((int32_t)(now-deadline)>=0 || (int32_t)(now-expiry)>=0){finish(SYNC_LOST);return;}
+    if((int32_t)(expiry-next)<0)next=expiry;
+    for(unsigned k=0;k<nslots;k++){
+        slot *s=slots+k;
+        uint32_t mask=1u<<k;
+        bool on=(channels&mask)!=0;
+        uint32_t at=on?s->stop:s->start;
+        int32_t late=(int32_t)(clock_us()-at);
+        if(late>=0){
+            if((unsigned)late>peak)peak=late;
+            if(late>100){finish(LATE);return;}
+            if(!on){
+                s->stop=at+s->width;
+                s->start+=interval;
+                if((int32_t)(s->stop-clock_us())<=0){finish(LATE);return;}
+            }else if((int32_t)(s->start-at)<=0){finish(BAD_PAIR);return;}
+            output_write(k,!on);
+            channels^=mask;executed++;
+            at=on?s->start:s->stop;
+        }
+        if((int32_t)(at-next)<0)next=at;
+    }
+    compare(next);
+}
 static void finish(unsigned result){
+    if(stream)for(unsigned k=0;k<nslots;k++)output_write(k,false);
+    stream=false;
     disable_compare();
     channels=0;
     state=result;
@@ -48,11 +151,14 @@ void timed_cancel(void){
     release(key);
 }
 void timed_edge(uint32_t at,const trig_report *r){
+    bool changed=at!=edge;
     edge=at;
     if(state==RUNNING && (!r->enabled || !r->sync || !r->rpm || r->fault ||
        r->losses!=losses || (need_phase && !r->phase))) timed_cancel();
+    else if(changed && stream && state==RUNNING)publish(r,false);
 }
 void TIM2_IRQHandler(void){
+    if(stream){service();return;}
     disable_compare();
     while(state==RUNNING){
         event e=events[index_next];
@@ -90,6 +196,7 @@ bool timed_start(const uint8_t *plan,const trig_report *r,bool phase){
     if(active)return false;
     unsigned key=lock();
     losses=r->losses;need_phase=phase;
+    updates=executed=0;
     count=plan[1];index_next=peak=channels=0;
     state=RUNNING;
     compare(events[0].at);
@@ -98,6 +205,11 @@ bool timed_start(const uint8_t *plan,const trig_report *r,bool phase){
 }
 void timed_status(uint8_t *p){
     unsigned key=lock();
+    if(stream && (int32_t)(clock_us()-expiry)<0)expiry=clock_us()+500000;
+    for(unsigned i=0;i<4;i++){
+        p[8+i]=updates>>(24-8*i);
+        p[12+i]=executed>>(24-8*i);
+    }
     p[0]=state;p[1]=index_next;p[2]=count;p[3]=0;
     for(unsigned i=0;i<4;i++)p[4+i]=peak>>(24-8*i);
     release(key);

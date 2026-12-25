@@ -1,9 +1,9 @@
-# Tunuino Proteus 0.7 — USB bench bootloader v1 and firmware 0.1.38
+# Tunuino Proteus 0.7 — USB bench bootloader v1 and firmware 0.1.39
 
 Bench development only, STM32F427ZG and 8 MHz HSE. No engine control. Use an isolated board without loads. This changes the flash layout. Never install on a running vehicle. A verified full backup and independent ROM DFU recovery are prerequisites. Hardware testing is pending.
 
 * First installation: only Proteus-F427-v07-first-install.hex combines loader and application. The two ELF and raw component files are for debugging. Do not write app.bin at flash base.
-* Updates: Tunuino-Proteus-0.1.38.firmware is a Tunuino-specific container, incompatible with MaxxECU files.
+* Updates: Tunuino-Proteus-0.1.39.firmware is a Tunuino-specific container, incompatible with MaxxECU files.
 * Sectors 0–1 hold the loader (32 KiB). Sectors 2–4 hold a 512-byte header and up to 97792 bytes of application. The USB loader has no erase operations beyond sector 4. The first-install programmer must avoid mass erase. This does not certify existing calibrations for use with this firmware.
 * The application returns its UID and version via TUNUINO? on CAFE:4001. A framed TUNUINO:BOOT request resets into CAFE:4002 via a one-shot RAM flag. No valid image also selects the loader. USB IDs are for bench use only.
 * In boot mode, send ASCII TNINFO000001 to identify. TNUPDATE followed by little-endian uint32 package size requests staging. Wait for SEND then transfer the package. Wait for READY. Only TNCOMMIT followed by the four CRC bytes from offset 20 initiates programming. Idle timeout before commit is 10 seconds. Success resets the board. Recheck identity after reconnect. CRC32 detects corruption, not authenticity. Use only locally trusted images on an isolated USB connection.
@@ -218,3 +218,13 @@ The schedule uses a fixed RPM snapshot. Polling reports executed events and
 maximum observed lateness in us. A delay over 100 us aborts the virtual run.
 Decoder faults cancel on capture polling, EXTI overflows cancel in the ISR.
 This is not a continuous engine controller. Timing on silicon remains unverified.
+
+### Continuous virtual timing (0.1.39)
+--continuous-test with --schedule-json exercises TIM2 for five seconds.
+Each accepted primary timestamp refreshes the angular prediction. A pending
+injector close retains its original width. A pending spark can move earlier,
+never later than the initial dwell deadline. Diagnostic limits only:
+100 us commitment window and lateness cutoff, 20 ms tooth timeout,
+500 ms USB status lease. No automatic restart. Simulated MAP, IAT and maps.
+The pin map follows rusEFI proteus_meta.h. Physical outputs are unbound,
+with no pin initialization and no USB arming path. Not for running an engine.

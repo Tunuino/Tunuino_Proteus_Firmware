@@ -253,8 +253,12 @@ def cylinder_status(port,uid,record,order,stroke,angles=None,preview=None,timed=
     if timed:
         code,done,total,_,peak=struct.unpack_from(">4BI",packet,446)
         if code>5 or done>total or total>48:raise ValueError("Invalid timer status")
-        return dict(timer=("idle","running","done","sync_lost","late","bad_pair")[code],
+        result=dict(timer=("idle","running","done","sync_lost","late","bad_pair")[code],
                     executed=done,total=total,max_late_us=peak,sync_state=state)
+        if timed in (2,3,4):
+            updates,events=struct.unpack_from(">II",packet,454)
+            if updates:result.update(teeth=updates,events=events)
+        return result
     if state==0:return "No synchronized edge" 
     if state==1:return "720 degree phase required"
     if preview is not None:
@@ -329,7 +333,9 @@ if __name__ == "__main__":
     parser.add_argument("--tdc-cdeg",type=int,nargs="+")
     parser.add_argument("--schedule-json",help="Passive cycle preview with explicit simulated inputs")
     parser.add_argument("--timer-test",action="store_true",help="Run one virtual cycle on TIM2 without pin outputs")
+    parser.add_argument("--continuous-test",action="store_true",help="Track teeth on TIM2 for five seconds, virtual outputs")
     args = parser.parse_args()
+    if args.continuous_test:args.timer_test=True
     if args.timer_test and not args.schedule_json:parser.error("--timer-test requires --schedule-json")
     preview=None
     if args.schedule_json:
@@ -443,6 +449,7 @@ if __name__ == "__main__":
             print("Snapshot ms, raw ADC counts, logic levels and barometer:", read_inputs(device))
         if tuple(map(int, version.split("."))) >= (0,1,9):
             print("Calibrated snapshot:", read_calibration(device))
+        if args.continuous_test and tuple(map(int,version.split(".")))<(0,1,39):parser.error("Requires firmware 0.1.39")
         if args.timer_test and tuple(map(int,version.split(".")))<(0,1,38):parser.error("Requires firmware 0.1.38")
         if preview is not None and tuple(map(int,version.split(".")))<(0,1,37):parser.error("Requires firmware 0.1.37")
         if args.firing_order and tuple(map(int,version.split(".")))<(0,1,35):parser.error("Requires firmware 0.1.35")
@@ -471,6 +478,19 @@ if __name__ == "__main__":
                             return cylinder_status(device,uid,record,args.firing_order,args.stroke,args.tdc_cdeg,preview,mode)
                         if not args.timer_test:print(query(0))
                         else:
+                            if args.continuous_test:
+                                result=query(3)
+                                print(result)
+                                if result["sync_state"]!=2:continue
+                                try:
+                                    for attempt in range(100):
+                                        time.sleep(.05)
+                                        result=query(2)
+                                        if attempt%10==0 or result["timer"]!="running":print(result)
+                                        if result["timer"]!="running":break
+                                finally:
+                                    print(query(4))
+                                break
                             result=query(1)
                             print(result)
                             if result["sync_state"]!=2:continue
