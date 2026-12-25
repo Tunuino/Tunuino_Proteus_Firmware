@@ -10,3 +10,5 @@ bool schedule_resolve(uint8_t *);
 
 void maps_discard(void);
 bool maps_block(const uint8_t *);
+
+bool maps_restore(const uint8_t *const pages[3],uint8_t *token);

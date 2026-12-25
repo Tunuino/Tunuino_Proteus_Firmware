@@ -66,6 +66,21 @@ bool maps_block(const uint8_t *p){
     ready=validate_bank();
     return ready;
 }
+bool maps_restore(const uint8_t *const pages[3],uint8_t *token){
+    maps_discard();
+    for(unsigned t=0;t<3;t++){
+        const uint8_t *p=pages[t];
+        unsigned nx=read32(p),ny=read32(p+4);
+        if(!nx || nx>TUNE_SIDE || !ny || ny>TUNE_SIDE)return false;
+        unsigned n=4*(2+nx+ny+nx*ny);
+        memcpy((uint8_t*)bank+expected,p,n);expected+=n;
+    }
+    checksum=image_crc((const uint8_t*)bank,expected);
+    for(unsigned i=0;i<expected/4;i++)bank[i]=(int32_t)read32((uint8_t*)bank+4*i);
+    if(!validate_bank())return false;
+    ready=true;received=expected;write32(token,checksum);
+    return true;
+}
 static bool table_value(const uint8_t **src,calibration_map *m,int32_t *values,
                         int32_t min,int32_t max,int32_t rpm,int32_t map,int32_t *result){
     for(size_t i=0;i<m->count;i++){

@@ -14,7 +14,7 @@ def feed(data):
             replies.append(response.raw)
     return replies
 request=frame(b"TUNUINO?")
-body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,47])+b'TN01'+uid
+body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,48])+b'TN01'+uid
 expected=frame(body)
 for i in range(len(request)):
     bad=bytearray(request)
@@ -48,7 +48,7 @@ for i in range(len(stat)):
     bad=bytearray(stat)
     bad[i]^=1
     assert not feed(bad)
-assert inspect_board(BenchPort())==("0.1.47",uid.hex().upper(),(0,3,4))
+assert inspect_board(BenchPort())==("0.1.48",uid.hex().upper(),(0,3,4))
 assert feed(info+request)==[frame(b"TNINFO01"+bytes(6)+bytes([15])+bytes(5)+uid),expected]
 print("PASS: TNSTAT01 counters, damaged frames, UID and bench client")
 
@@ -544,3 +544,52 @@ for first,second,profile in [(1,2,128),(2,1,3),(2,1,36)]:
     notes.tdc_select(b'TNTR'+bytes([second,first,profile,255]))
     assert not notes.tdc_saved(c.byref(a),c.byref(b))
 print("PASS: F11 alternating, Mazda NA and EJ20 TDC storage, reboot and mismatched channels")
+
+def tm(i,rev=0,table=None,fail=False):
+    data=(b'TNTMGET1' if table is None else b'TNTMPUT1')+uid+struct.pack('<IB',rev,i)+(table or b'').ljust(2031,bytes(1))
+    result,out=exchange(frame(data))
+    assert result==2 and frame(out.raw[2:-4])==out.raw
+    assert out.raw[2:10]==(b'TNERROR1' if fail else b'TNTMLIN1'),(i,rev,out.raw[2:10])
+    if not fail:
+        assert out.raw[26]==i
+        return struct.unpack_from('<I',out.raw,22)[0],out.raw[27:-4]
+def plane(nx,ny,v):
+    a=[nx,ny]+[i*500 for i in range(nx)]+[i*10000 for i in range(ny)]+[v]*(nx*ny)
+    return struct.pack('>%di'%len(a),*a).ljust(2031,bytes(1))
+notes.setup()
+notes.note_reset()
+notes.tdc_select(key)
+assert tdc_io(0,cal(900))[0]==1
+assert outputs_io(1,oc)[0]==2
+assert alt_io(2,alt)[0]==3
+assert tm(0)==(3,bytes(2031))
+planes=[plane(20,20,1000),plane(15,12,1000),plane(15,11,1200)]
+for i,p in enumerate(planes):
+    assert tm(i,3+i,p)==(4+i,p)
+    assert tm(i,4+i,p)==(4+i,p)
+tm(1,5,planes[1],True)
+tm(0,6,plane(21,1,900),True)
+busy.value=1
+tm(2,6,planes[2],True)
+busy.value=0
+flag.value=1
+tm(1,6,plane(3,4,900),True)
+flag.value=0
+notes.note_reset()
+assert tm(1)==(6,planes[1])
+for seq in range(6,45):
+    planes[2]=plane(15,11,1200+seq)
+    assert tm(2,seq,planes[2])==(seq+1,planes[2])
+assert outputs_io()==(45,oc) and alt_io()==(45,expected)
+assert tm(2,45,plane(15,11,1200))[0]==46
+planes[2]=plane(15,11,1200)
+assert alt_io(46,fixed)[0]==47
+notes.note_reset()
+for i,p in enumerate(planes):assert tm(i)==(47,p)
+notes.tdc_select(key)
+assert tdc_io()==(47,cal(900))
+notes.fake_edge(4500,1,1)
+stored={k:v for k,v in cfg.items() if k not in ('rpm_axis','map_axis_pa','ve_milli','lambda_milli','advance_cdeg')}
+stored['stored_maps']=True
+assert cylinder_status(CylinderPort(),uid.hex(),cal(900),[1,3,4,2],4,None,stored)==plan
+print("PASS: stored maps, schedule reload, idle, stale, limits, interrupted commit, sector rotation, companion settings")

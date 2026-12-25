@@ -222,6 +222,10 @@ def tdc_status(port,offset,flip):
                 span_deg=data[8]*360,rpm=rpm,primary=edges,secondary=homes)
 
 def map_data(cfg):
+    if cfg.get("stored_maps") is True:
+        if any(k in cfg for k in ("maps","rpm_axis","map_axis_pa","ve_milli","lambda_milli","advance_cdeg")):
+            raise ValueError("Select stored maps or supplied tables")
+        return b""
     encoded=[]
     extended="maps" in cfg
     for name in ("ve_milli","lambda_milli","advance_cdeg"):
@@ -247,7 +251,10 @@ def upload_maps(port,serial,data):
 
 def schedule_payload(cfg):
     data=map_data(cfg)
-    if data:
+    if cfg.get('stored_maps') is True:
+        x=y=[]
+        tail=bytes(4)
+    elif data:
         x=y=[]
         tail=struct.pack(">I",zlib.crc32(data))
     else:
@@ -262,7 +269,7 @@ def schedule_payload(cfg):
             raise ValueError("Remove simulated values when using sensors")
         cfg=dict(cfg,map_pa=0,iat_kelvin=0,dead_us=0,dwell_us=0)
     payload=struct.pack(">9I4B",*(cfg[k] for k in fields),
-                       ("start","center","end").index(cfg["reference"]),len(x),len(y),int(live)+(2 if data else 0))+tail
+                       ("start","center","end").index(cfg["reference"]),len(x),len(y),int(live)+(2 if data else 4 if cfg.get('stored_maps') is True else 0))+tail
     if not live:return payload
     spec=cfg["sensors"]
     av,at,rail=spec["map_av"],spec["iat_at"],spec["map_rail"]
@@ -525,6 +532,7 @@ if __name__ == "__main__":
         if tuple(map(int, version.split("."))) >= (0,1,9):
             print("Calibrated snapshot:", read_calibration(device))
         if args.continuous_test and tuple(map(int,version.split(".")))<(0,1,39):parser.error("Requires firmware 0.1.39")
+        if preview is not None and preview.get("stored_maps") and tuple(map(int,version.split(".")))<(0,1,48):parser.error("Stored maps require firmware 0.1.48")
         if preview is not None and map_data(preview) and tuple(map(int,version.split(".")))<(0,1,46):parser.error("Extended maps require firmware 0.1.47")
         if preview is not None and "sensors" in preview and tuple(map(int,version.split(".")))<(0,1,45):parser.error("Live inputs require firmware 0.1.45")
         if args.timer_test and tuple(map(int,version.split(".")))<(0,1,38):parser.error("Requires firmware 0.1.38")

@@ -25,6 +25,22 @@ static int valid(const note_t *p,uint32_t magic) {
 // 16 VNLD5160 clamps. Only the fitted board profile is accepted.
 static const uint8_t modes[]={'O','M','0','1',7,5,12,1,2,2,16,3};
 enum { MODES_OFFSET=12+92 };
+enum { PART=0x31504d54u, SET=0x31534d54u };
+static uint32_t get_be(const uint8_t *);
+static int map_valid(const uint8_t *p,unsigned id){
+    uint32_t nx=get_be(p),ny=get_be(p+4);
+    if(!nx || nx>20 || !ny || ny>20 || id>2)return 0;
+    unsigned n=2+nx+ny+nx*ny;
+    for(unsigned i=2;i<n;i++){
+        int32_t v=(int32_t)get_be(p+4*i);
+        if(i<2+nx+ny){
+            if(v<0 || (unsigned)v>=(i<2+nx?30001u:5000001u) ||
+               (i!=2 && i!=2+nx && (unsigned)v<=get_be(p+4*i-4)))return 0;
+        }else if(id==0?(v<1 || v>5000):id==1?(v<500 || v>1500):(v< -18000 || v>18000))return 0;
+    }
+    for(unsigned i=4*n;i<TEXT_SIZE;i++)if(p[i])return 0;
+    return 1;
+}
 static int journal(uint8_t *body,int write,unsigned offset) {
     uint32_t magic=offset==4?0x31434454u:MAGIC;
     unsigned next[2]={0}, active=0;
@@ -35,19 +51,38 @@ static int journal(uint8_t *body,int write,unsigned offset) {
             const note_t *p=base+i;
             if(blank(p)) continue;
             // Only our own journal can be recycled. Never erase unknown data.
-            if(p->magic!=magic || (p->valid!=UINT32_MAX && !valid(p,magic))) return 0;
+            int part=offset==4 && p->magic>=PART && p->magic<=PART+2;
+            int set=offset==4 && p->magic==SET;
+            if((!part && !set && p->magic!=magic) || (p->valid!=UINT32_MAX && !valid(p,p->magic)))return 0;
             next[bank]=i+1;
-            if(valid(p,magic) && (!last || p->seq>last->seq)) { last=p; active=bank; }
+            if(part || p->valid!=VALID)continue;
+            if(set){
+                if(i<3)return 0;
+                for(int j=0;j<3;j++)if(!valid(p-3+j,PART+j) || p[j-3].seq!=p->seq)return 0;
+            }
+            if(!last || p->seq>last->seq) { last=p; active=bank; }
         }
     }
     uint32_t seq=last?last->seq:0;
     uint8_t *text=body+24;
+    int edit=offset==4 && write>=10 && write<=12;
+    int bundle=offset==4 && last && last->magic==SET;
+    if(offset==4 && write==20){
+        if(!bundle || timed_busy())return 0;
+        const uint8_t *pages[]={last[-3].text,last[-2].text,last[-1].text};
+        return maps_restore(pages,body+140);
+    }
+    if(offset==4 && write>=13 && write<=15){
+        memcpy(body+20,&seq,4);
+        if(bundle)memcpy(text,last[(int)write-16].text,TEXT_SIZE);else memset(text,0,TEXT_SIZE);
+        return 1;
+    }
     if(write) {
         uint32_t expected;
         memcpy(&expected,body+20,4);
         if(expected!=seq || text[TEXT_SIZE-1]) return 0;
         // Merge with the current companion section only after revision check.
-        if(offset==4){
+        if(offset==4 && !edit){
             if(write==4){
                 memmove(text+ALT_OFFSET,text,ALT_SIZE);
                 if(last)memcpy(text,last->text,ALT_OFFSET);
@@ -63,22 +98,37 @@ static int journal(uint8_t *body,int write,unsigned offset) {
                 if(last)memcpy(text,last->text,12);else memset(text,0,12);
             }else if(last)memcpy(text+12,last->text+12,TEXT_SIZE-12);
         }
-        if(!last || memcmp(last->text,text,TEXT_SIZE)) {
+        if(edit?(!bundle || memcmp(last[write-13].text,text,TEXT_SIZE)):(!last || memcmp(last->text,text,TEXT_SIZE))) {
             if(seq==UINT32_MAX) return 0;
-            if(next[active]==COUNT) active^=1;
-            int erase=next[active]==COUNT;
+            unsigned slots=edit||bundle?4:1;
+            if(next[active]+slots>COUNT)active^=1;
+            int erase=next[active]+slots>COUNT;
             unsigned slot=erase?0:next[active];
-            note_t n={.magic=magic,.seq=seq+1,.valid=VALID};
-            memcpy(n.text,text,TEXT_SIZE);
+            note_t n;
+            if(slots==4){
+                for(int j=0;j<3;j++){
+                    memset(&n,0,sizeof n);n.magic=PART+j;n.seq=seq+1;n.valid=VALID;
+                    if(edit && write==10+j)memcpy(n.text,text,TEXT_SIZE);
+                    else if(bundle)memcpy(n.text,last[j-3].text,TEXT_SIZE);
+                    n.crc=image_crc((const uint8_t*)&n,offsetof(note_t,crc));
+                    if(!note_program(active+offset,slot,&n,erase) ||
+                       memcmp(note_bank(active+offset)+slot,&n,sizeof n))return 0;
+                    erase=0;slot++;
+                }
+            }
+            memset(&n,0,sizeof n);n.magic=slots==4?SET:magic;n.seq=seq+1;n.valid=VALID;
+            if(!edit)memcpy(n.text,text,TEXT_SIZE);
+            else if(last)memcpy(n.text,last->text,TEXT_SIZE);
             n.crc=image_crc((const uint8_t*)&n,offsetof(note_t,crc));
             if(!note_program(active+offset,slot,&n,erase)) return 0;
             last=note_bank(active+offset)+slot;
-            if(!valid(last,magic) || memcmp(last,&n,sizeof n)) return 0;
+            if(!valid(last,n.magic) || memcmp(last,&n,sizeof n)) return 0;
             seq=last->seq;
         }
     }
     memcpy(body+20,&seq,4);
-    if(last) memcpy(text,last->text,TEXT_SIZE);
+    if(edit)memcpy(text,last[write-13].text,TEXT_SIZE);
+    else if(last) memcpy(text,last->text,TEXT_SIZE);
     else memset(text,0,TEXT_SIZE);
     return 1;
 }
@@ -140,7 +190,11 @@ static int cylinder_query(uint8_t *b){
         _Static_assert(100+LIVE_PLAN<=1600 && 1600+408<=NOTE_BODY,"plan bounds");
         uint8_t *plan=b+1600;
         unsigned flags=b[139],live=flags&1;
-        if(flags>3)return 0;
+        if(flags>5)return 0;
+        if(flags&4){
+            if(b[99]!=2 && b[99]!=4 && !journal(b,20,4))return 0;
+            flags=2|live;
+        }
         if(live && b[99]!=4 && b[99]!=2 && !schedule_resolve(b+100))return 0;
         b[139]=flags&2;
         memset(plan,0,408);
@@ -177,6 +231,15 @@ static int cylinder_query(uint8_t *b){
 static int access_request(uint8_t *b) {
     if(!journal(policy,0,2)) { unlocked=0; return 0; }
     int active=policy[24];
+    if(!memcmp(b,"TNTMGET1",8)||!memcmp(b,"TNTMPUT1",8)){
+        unsigned id=b[24],put=b[4]=='P';
+        if(id>2 || (active && !unlocked))return 0;
+        memmove(b+24,b+25,TEXT_SIZE-1);b[NOTE_BODY-1]=0;
+        if(put && (!tdc_idle() || timed_busy() || !map_valid(b+24,id)))return 0;
+        if(!journal(b,(put?10:13)+id,4))return 0;
+        memmove(b+25,b+24,TEXT_SIZE-1);b[24]=id;
+        return 10;
+    }
     if(!memcmp(b,"TNALGET1",8) || !memcmp(b,"TNALPUT1",8)){
         if(active && !unlocked)return 0;
         int put=b[4]=='P';
@@ -308,7 +371,7 @@ int note_feed(uint8_t b,uint32_t now,const uint8_t *uid,uint8_t *out) {
     if(memcmp(body+8,uid,12) || get_be(body+NOTE_BODY)!=image_crc(body,NOTE_BODY)) return -1;
     int ok=access_request(body);
     if(!ok) memset(body+20,0,NOTE_BODY-20);
-    memcpy(body,ok==9?"TNMAPOK1":ok==8?"TNALLIN1":ok==7?"TNOMLIN1":ok==6?"TNOCLIN1":ok==5?"TNOUTMAP":ok==4?"TNSCLIN1":ok==3?"TNCYLIN1":ok==2?"TNPOLI01":ok?"TNNOTE01":"TNERROR1",8);
+    memcpy(body,ok==10?"TNTMLIN1":ok==9?"TNMAPOK1":ok==8?"TNALLIN1":ok==7?"TNOMLIN1":ok==6?"TNOCLIN1":ok==5?"TNOUTMAP":ok==4?"TNSCLIN1":ok==3?"TNCYLIN1":ok==2?"TNPOLI01":ok?"TNNOTE01":"TNERROR1",8);
     uint32_t crc=image_crc(body,NOTE_BODY);
     for(unsigned i=0;i<4;i++) body[NOTE_BODY+i]=(uint8_t)(crc>>(24-8*i));
     memcpy(out,packet,NOTE_PACKET);
