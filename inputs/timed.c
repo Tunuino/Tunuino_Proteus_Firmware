@@ -36,6 +36,7 @@ void timed_init(void){}
 enum { IDLE, RUNNING, DONE, SYNC_LOST, LATE, BAD_PAIR };
 typedef struct {uint32_t at,mask;bool end;} event;
 static event events[48];
+static volatile unsigned diagnostic,remaining,period_us,pulses,last_slot;
 static volatile unsigned state,index_next,count,peak,channels;
 static unsigned losses;
 static bool need_phase;
@@ -84,7 +85,7 @@ static bool publish(const trig_report *r,bool initial){
         need_phase=engine.type==PISTON_4_STROKE;
         losses=r->losses;
         channels=count=index_next=updates=executed=peak=0;
-        stream=true;state=RUNNING;
+        stream=true;diagnostic=0;state=RUNNING;
     }
     interval=period;deadline=edge+20000;if(initial)expiry=now+500000;
     for(unsigned k=0;k<nslots;k++){
@@ -168,7 +169,69 @@ void timed_edge(uint32_t at,const trig_report *r){
        r->losses!=losses || (need_phase && !r->phase))) timed_cancel();
     else if(changed && stream && state==RUNNING)publish(r,false);
 }
+// Diagnostic bursts use only the RAM event queue, never output_write.
+
+void bench_stop(void){
+    unsigned key=lock();
+    if(diagnostic && state==RUNNING)finish(SYNC_LOST);
+    diagnostic=0;
+    release(key);
+}
+int bench_request(uint8_t *p,const uint8_t *es){
+    if(p[0]==2)bench_stop();
+    else if(p[0]==1){
+        unsigned m=p[1],n=p[2],hz=p[3],mask=be(p+4);
+        unsigned widths[]={256u*p[8]+p[9],256u*p[10]+p[11]};
+        if(!es || n!=es[5] || !n || n>12 || m>5 || !hz || hz>50 ||
+           !widths[0] || !widths[1] || widths[0]>15000 || widths[1]>15000 ||
+           state==RUNNING || (mask>>(2*n)))return 0;
+        if(m<2 && (!mask || (m==1 && (mask&(mask-1)))))return 0;
+        unsigned len=0;
+        for(unsigned i=0;i<2*n;i++){
+            unsigned k=i;
+            if(m>=2){
+                if(i>=n)break;
+                unsigned cyl=(m&1)?es[7+i]:i+1;
+                k=route_slot(cyl,m<4?2:0);
+                if(k>=2*n)return 0;
+            }else if(!(mask&(1u<<k)))continue;
+            events[len++]=(event){0,1u<<k,false};
+            events[len++]=(event){widths[k&1],1u<<k,true};
+        }
+        unsigned key=lock();
+        period_us=1000000/hz;
+        remaining=m==1?1:(hz<n && m>=2?n:hz);
+        count=len;index_next=channels=peak=pulses=0;
+        diagnostic=1;stream=false;state=RUNNING;
+        events[0].at=clock_us()+1000;
+        compare(events[0].at);
+        release(key);
+    }else if(p[0])return 0;
+    unsigned key=lock();
+    p[0]=diagnostic?state:0;p[1]=pulses;p[2]=last_slot;
+    release(key);
+    return 1;
+}
 void TIM2_IRQHandler(void){
+    if(diagnostic && state==RUNNING){
+        disable_compare();
+        event e=events[index_next];
+        int32_t late=(int32_t)(clock_us()-e.at);
+        if(late<0){compare(e.at);return;}
+        if(late>100){finish(LATE);return;}
+        if(!e.end){
+            channels=e.mask;last_slot=__builtin_ctz(e.mask);
+            events[++index_next].at+=e.at;
+        }else{
+            channels=0;pulses++;
+            events[index_next].at-=events[index_next-1].at;
+            if(!--remaining){finish(DONE);return;}
+            unsigned next=events[index_next-1].at+period_us;
+            if(++index_next==count)index_next=0;
+            events[index_next].at=next;
+        }
+        compare(events[index_next].at);return;
+    }
     if(stream){service();return;}
     disable_compare();
     while(state==RUNNING){
@@ -210,7 +273,7 @@ bool timed_start(const uint8_t *plan,const trig_report *r,bool phase){
     losses=r->losses;need_phase=phase;
     updates=executed=0;
     count=plan[1];index_next=peak=channels=0;
-    state=RUNNING;
+    diagnostic=0;state=RUNNING;
     compare(events[0].at);
     release(key);
     return true;

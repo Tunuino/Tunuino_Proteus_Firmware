@@ -431,3 +431,5 @@ void es_report(uint8_t *out){
     write32(out+4,available);
     for(unsigned j=0;j<3;j++)write32(out+8+j*4,(available&(1u<<j))?measured[j]:0);
 }
+
+const uint8_t *bench_geometry(void){return has_engine?es:NULL;}

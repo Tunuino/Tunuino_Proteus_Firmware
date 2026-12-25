@@ -210,7 +210,10 @@ void restore_control_maps(void){
         restore_pending=0;
     }
 }
-void note_reset(void) { if(pending_profiles)restore_profiles=1;pending_profiles=0;pending_maps=0;restore_pending=1;maps_discard();have=issued=unlocked=0; }
+extern void bench_stop(void);
+extern int bench_request(uint8_t *,const uint8_t *);
+extern const uint8_t *bench_geometry(void);
+void note_reset(void) { bench_stop(); if(pending_profiles)restore_profiles=1;pending_profiles=0;pending_maps=0;restore_pending=1;maps_discard();have=issued=unlocked=0; }
 static int proof(const uint8_t *body) {
     if(!issued) return 0;
     issued=0;
@@ -289,8 +292,14 @@ static int cylinder_query(uint8_t *b){
     return 3;
 }
 static int access_request(uint8_t *b) {
+    if(!memcmp(b,"TNIOSIM1",8) && b[20]==2){bench_stop();b[20]=0;return 14;}
     if(!journal(policy,0,2)) { unlocked=0; return 0; }
     int active=policy[24];
+    if(!memcmp(b,"TNIOSIM1",8)){
+        if((active && !unlocked) || (b[20]==1 && (pending_profiles || !tdc_idle())))return 0;
+        if(!tdc_idle())bench_stop();
+        return bench_request(b+20,bench_geometry())?14:0;
+    }
     if(!memcmp(b,"TNWBGET1",8)||!memcmp(b,"TNWBPUT1",8)){
         if(active && !unlocked)return 0;
         int put=b[4]=='P';
@@ -507,7 +516,7 @@ int note_feed(uint8_t b,uint32_t now,const uint8_t *uid,uint8_t *out) {
     if(memcmp(body+8,uid,12) || get_be(body+NOTE_BODY)!=image_crc(body,NOTE_BODY)) return -1;
     int ok=access_request(body);
     if(!ok) memset(body+20,0,NOTE_BODY-20);
-    memcpy(body,ok==13?"TNRMLIN1":ok==12?"TNWBLIN1":ok==11?"TNATLIN1":ok==10?"TNTMLIN1":ok==9?"TNMAPOK1":ok==8?"TNALLIN1":ok==7?"TNOMLIN1":ok==6?"TNOCLIN1":ok==5?"TNOUTMAP":ok==4?"TNSCLIN1":ok==3?"TNCYLIN1":ok==2?"TNPOLI01":ok?"TNNOTE01":"TNERROR1",8);
+    memcpy(body,ok==14?"TNIORAM1":ok==13?"TNRMLIN1":ok==12?"TNWBLIN1":ok==11?"TNATLIN1":ok==10?"TNTMLIN1":ok==9?"TNMAPOK1":ok==8?"TNALLIN1":ok==7?"TNOMLIN1":ok==6?"TNOCLIN1":ok==5?"TNOUTMAP":ok==4?"TNSCLIN1":ok==3?"TNCYLIN1":ok==2?"TNPOLI01":ok?"TNNOTE01":"TNERROR1",8);
     uint32_t crc=image_crc(body,NOTE_BODY);
     for(unsigned i=0;i<4;i++) body[NOTE_BODY+i]=(uint8_t)(crc>>(24-8*i));
     memcpy(out,packet,NOTE_PACKET);

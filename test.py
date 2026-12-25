@@ -14,7 +14,7 @@ def feed(data):
             replies.append(response.raw)
     return replies
 request=frame(b"TUNUINO?")
-body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,55])+b'TN01'+uid
+body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,56])+b'TN01'+uid
 expected=frame(body)
 for i in range(len(request)):
     bad=bytearray(request)
@@ -48,7 +48,7 @@ for i in range(len(stat)):
     bad=bytearray(stat)
     bad[i]^=1
     assert not feed(bad)
-assert inspect_board(BenchPort())==("0.1.55",uid.hex().upper(),(0,3,4))
+assert inspect_board(BenchPort())==("0.1.56",uid.hex().upper(),(0,3,4))
 assert feed(info+request)==[frame(b"TNINFO01"+bytes(6)+bytes([15])+bytes(5)+uid),expected]
 print("PASS: TNSTAT01 counters, damaged frames, UID and bench client")
 
@@ -804,3 +804,28 @@ assert readings()==(3,400,350,0)
 notes.schedule_sample(report,1201)
 assert readings()==(0,0,0,0)
 print("PASS: ES01 geometry, CLT/IAT/TPS, WB01, reboot, invalid curves and shared maps")
+
+def diag(op,mode=0,mask=1,fail=False):
+    data=b'TNIOSIM1'+uid+struct.pack('>4BIHH',op,mode,4,10,mask,5000,3000)
+    result,out=exchange(frame(data.ljust(2056,bytes(1))))
+    assert result==2 and out.raw[2:10]==(b'TNERROR1' if fail else b'TNIORAM1'),out.raw[:26]
+    return out.raw[22:25]
+diag(1,1,3,True)
+busy.value=1
+diag(1,0,1,True)
+busy.value=0
+for mode in range(6):
+    sim.value=0xffffff00
+    assert diag(1,mode)[0]==1
+    for j in range(1 if mode==1 else 10):
+        sim.value=target.value
+        notes.TIM2_IRQHandler()
+        status=diag(0)
+        slot=0 if mode<2 else ([0,2,3,1][j%4] if mode%2 else j%4)*2+int(mode<4)
+        assert status[2]==slot and (target.value-sim.value)%2**32==(3000 if slot%2 else 5000)
+        sim.value=target.value
+        notes.TIM2_IRQHandler()
+    assert diag(0)[:2]==bytes([2,j+1])
+diag(1)
+assert diag(2)[0]==0 and not notes.timed_busy()
+print("PASS: six diagnostic sequences, dwell, order, wrap, busy and stop")
