@@ -25,6 +25,14 @@ static uint32_t output_sample(void){
     latched_high|=levels;
     return levels;
 }
+static inline uint32_t output_conflicts(void){
+    uint32_t mask=0;
+    for(unsigned k=0;k<24;k++){
+        output_pin p=pins[k];
+        if((p.port->MODER>>(2*p.pin))&3u)mask|=1u<<k;
+    }
+    return mask;
+}
 // Board layer only. No path from simulated maps or USB to physical enables.
 static uint32_t owned;
 static inline void output_shutdown(void){
@@ -63,6 +71,7 @@ static void output_write(unsigned k,bool high){(void)k;(void)high;}
 static uint32_t latched_high;
 static uint32_t output_sample(void){return 0;}
 uint32_t sim_pins;
+static inline uint32_t output_conflicts(void){return 0xffffffu;}
 static void output_write(unsigned k,bool high){
     if(high)sim_pins|=1u<<k;
     else sim_pins&=~(1u<<k);

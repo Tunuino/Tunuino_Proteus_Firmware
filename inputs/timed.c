@@ -297,3 +297,10 @@ void timed_status(uint8_t *p){
 }
 
 bool timed_busy(void){return state==RUNNING;}
+
+void bench_pads(uint8_t *p){
+    uint32_t levels=output_sample();
+    uint32_t conflict=output_conflicts();
+    for(unsigned k=0;k<24;k++)
+        p[k]=((levels>>k)&1u)|(((latched_high>>k)&1u)<<1)|(((conflict>>k)&1u)<<2);
+}

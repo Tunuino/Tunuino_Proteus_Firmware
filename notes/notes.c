@@ -428,6 +428,19 @@ static int access_request(uint8_t *b) {
         memset(b+116,0,NOTE_BODY-116);
         return 6;
     }
+    if(!memcmp(b,"TNIOCHK1",8)){
+        extern void bench_pads(uint8_t *);
+        extern uint32_t bench_voltage(void);
+        if(active && !unlocked)return 0;
+        memset(b+20,0,NOTE_BODY-20);
+        b[20]=7;
+        b[21]=(!tdc_idle()?1:0)|(timed_busy()?2:0)|(!bench_geometry()?4:0)|
+              ((pending_profiles||pending_maps)?8:0);
+        uint32_t mv=bench_voltage();
+        for(unsigned j=0;j<4;j++)b[24+j]=mv>>(24-8*j);
+        bench_pads(b+28);
+        return 15;
+    }
     if(!memcmp(b,"TNOUTGET",8)){
         unsigned n=b[20];
         if((active && !unlocked) || !n || n>12)return 0;
@@ -516,7 +529,7 @@ int note_feed(uint8_t b,uint32_t now,const uint8_t *uid,uint8_t *out) {
     if(memcmp(body+8,uid,12) || get_be(body+NOTE_BODY)!=image_crc(body,NOTE_BODY)) return -1;
     int ok=access_request(body);
     if(!ok) memset(body+20,0,NOTE_BODY-20);
-    memcpy(body,ok==14?"TNIORAM1":ok==13?"TNRMLIN1":ok==12?"TNWBLIN1":ok==11?"TNATLIN1":ok==10?"TNTMLIN1":ok==9?"TNMAPOK1":ok==8?"TNALLIN1":ok==7?"TNOMLIN1":ok==6?"TNOCLIN1":ok==5?"TNOUTMAP":ok==4?"TNSCLIN1":ok==3?"TNCYLIN1":ok==2?"TNPOLI01":ok?"TNNOTE01":"TNERROR1",8);
+    memcpy(body,ok==15?"TNIOOBS1":ok==14?"TNIORAM1":ok==13?"TNRMLIN1":ok==12?"TNWBLIN1":ok==11?"TNATLIN1":ok==10?"TNTMLIN1":ok==9?"TNMAPOK1":ok==8?"TNALLIN1":ok==7?"TNOMLIN1":ok==6?"TNOCLIN1":ok==5?"TNOUTMAP":ok==4?"TNSCLIN1":ok==3?"TNCYLIN1":ok==2?"TNPOLI01":ok?"TNNOTE01":"TNERROR1",8);
     uint32_t crc=image_crc(body,NOTE_BODY);
     for(unsigned i=0;i<4;i++) body[NOTE_BODY+i]=(uint8_t)(crc>>(24-8*i));
     memcpy(out,packet,NOTE_PACKET);

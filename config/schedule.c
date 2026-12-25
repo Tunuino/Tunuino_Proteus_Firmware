@@ -433,3 +433,11 @@ void es_report(uint8_t *out){
 }
 
 const uint8_t *bench_geometry(void){return has_engine?es:NULL;}
+
+uint32_t bench_voltage(void){
+    const unsigned bit=1u<<15;
+    if(!sample || sample_now-sample->ms>200 || !(sample->valid&bit) ||
+       ((sample->missing|sample->low|sample->high|sample->config)&bit) ||
+       sample->supply || sample->value[15]<=0)return 0;
+    return sample->value[15];
+}

@@ -385,6 +385,18 @@ def trigger_status(port, args):
                 reference_us=period, losses=losses, trigger_edges=edges, home_edges=homes)
 
 
+def output_check(port,uid):
+    serial=bytes.fromhex(uid)
+    port.write(frame((b"TNIOCHK1"+serial).ljust(2056,bytes(1))))
+    packet=port.read(2062)
+    if len(packet)!=2062 or frame(packet[2:-4])!=packet or packet[2:23]!=b"TNIOOBS1"+serial+bytes([7]):
+        raise ValueError("Invalid output observation or ECU locked")
+    flags=packet[23]
+    mv=int.from_bytes(packet[26:30],"big")
+    pads=packet[30:54]
+    if flags>15 or any(x>7 for x in pads):raise ValueError("Unknown observation flags")
+    return flags,mv,pads
+
 def output_map(port,uid,n):
     if not 1<=n<=12:raise ValueError("Invalid cylinder count")
     serial=bytes.fromhex(uid)
@@ -433,6 +445,7 @@ if __name__ == "__main__":
     parser.add_argument("--schedule-json",help="Cycle calculation with sensor curves or explicit simulated inputs")
     parser.add_argument("--timer-test",action="store_true",help="Run one virtual cycle on TIM2 without pin outputs")
     parser.add_argument("--continuous-test",action="store_true",help="Track teeth on TIM2 for five seconds, virtual outputs")
+    parser.add_argument("--output-check",action="store_true",help="Read MCU levels and supply without driving any outputs")
     parser.add_argument("--output-map",type=int,choices=range(1,13),metavar="CYLINDERS",
                         help="Read Proteus v0.7 cylinder wiring only, without changing settings")
     parser.add_argument("--wb-status",action="store_true",help="Read calibrated MAP and external lambda")
@@ -523,6 +536,15 @@ if __name__ == "__main__":
                 rev,profile,values=wb_io(device,uid)
                 if ack[:2]!=(rev,edit) or profile!=edit:raise ValueError("WB01 readback failed")
             print(json.dumps(dict(uid=uid,revision=rev,configured=profile[:4]==b"WB01",**values)))
+            raise SystemExit(0)
+        if args.output_check:
+            flags,mv,pads=output_check(device,uid)
+            print("OBSERVATION ONLY - no connector/current feedback, no drive permission")
+            print("Supply:",str(mv)+" mV" if mv else "unavailable or fault")
+            for i,msg in enumerate(("Trigger activity","Timer busy","Engine profile missing","Pending changes")):
+                if flags&(1<<i):print(msg)
+            for (_,label,pad,j),state in zip(output_map(device,uid,12),pads):
+                print(f"{label:5} {pad:5} J102/{j:2}  MCU={'HIGH' if state&1 else 'low'}  seen_high={bool(state&2)}  non_input={bool(state&4)}")
             raise SystemExit(0)
         if args.output_map:
             if tuple(map(int,version.split(".")))<(0,1,41):parser.error("Requires firmware 0.1.41")
