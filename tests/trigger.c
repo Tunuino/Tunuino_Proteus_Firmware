@@ -530,7 +530,44 @@ static void scope_primary(void){
     }
     puts("PASS: Mitsubishi polarity, 6G72 duty and VQ30 split");
 }
+static void gm_suzuki(void){
+    const int delta[]={0,0,0,0,-1,0,0,0,0,1,-1,0,0,1,0,-1,0,1,0,0,-1,1,-1,1};
+    decoder d;
+    for(unsigned id=162;id<=165;id++){
+        trig_settings cfg={.crank=D1,.home=id==162?0:D2,.teeth=id,.missing=255};
+        assert(!trigger_setup(&d,cfg));
+        cfg.home=id==162?D2:0;
+        unsigned n=id<164?24:9;
+        for(unsigned start=0;start<n;start++)for(unsigned variant=0;variant<3;variant++){
+            assert(trigger_setup(&d,cfg));
+            uint32_t t=UINT_MAX-2400;
+            trigger_edge(&d,t,false);
+            for(unsigned lap=0;lap<12;lap++){
+                if(id==162 && (lap==4 || lap==6))trigger_edge(&d,t+200,true);
+                for(unsigned k=0;k<n;k++){
+                    unsigned j=(start+k)%n;
+                    int step=variant==0?500:900;
+                    if(variant==2 && j==4)step=500;
+                    unsigned split=variant==2?1400:(id==164?800:2250);
+                    unsigned dt=n==24?(unsigned)(1500+delta[j]*step):j==0?split:j==1?4500-split:4500;
+                    t+=dt;
+                    trigger_edge(&d,t,false);
+                    if(variant==2)assert(!d.report.sync && !d.report.rpm);
+                }
+                if(lap==6 && variant!=2){
+                    assert(d.report.sync && d.report.rpm==1667);
+                    assert(d.report.phase==(id==162));
+                }
+            }
+            assert(!d.report.phase);
+            trigger_tick(&d,t+600000);
+            assert(!d.report.sync && !d.report.rpm);
+        }
+    }
+    puts("PASS: LS variants and mixed rejection, Home loss, LT5 and GSX1400");
+}
 int main(void) {
+    gm_suzuki();
     scope_primary();
     primary_only();
     logger_variants();

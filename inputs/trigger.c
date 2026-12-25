@@ -73,6 +73,13 @@ static void patterned(decoder *d,const wheel *w,uint32_t dt,unsigned kind) {
         if(d->report.sync) d->report.tooth=d->regular;
         return;
     }
+    if(!d->candidate && (d->cfg.teeth==162 || d->cfg.teeth==163)){
+        // First unequal interval distinguishes the 10 and 6 degree variants.
+        // Validate every interval below before retaining the candidate.
+        unsigned j=(d->slots+4)%n;
+        const wheel *ls=profile(fits(d,profile(27),4,d->intervals[j],d->kinds[j],d->sum)?27:74);
+        for(unsigned i=0;i<n;i++) d->spans[i]=ls->steps[i].span;
+    }
     if(!d->candidate && adaptive(d->cfg.teeth) && !split_pitch(d,n)){
         d->regular=n-1;return;
     }
@@ -206,7 +213,7 @@ bool trigger_setup(decoder *d,trig_settings cfg) {
         if(cfg.teeth==149 && (!cfg.home || (cfg.crank!=VR1 && cfg.crank!=VR2))){
             d->report.fault=TR_CONFIG;return false;
         }
-        if((cfg.teeth==138 || cfg.teeth==139 || cfg.teeth==143 || (cfg.teeth>=150 && cfg.teeth<=152)) && !cfg.home){
+        if((cfg.teeth==162 || cfg.teeth==138 || cfg.teeth==139 || cfg.teeth==143 || (cfg.teeth>=150 && cfg.teeth<=152)) && !cfg.home){
             d->report.fault=TR_CONFIG;return false;
         }
         const wheel *w=profile(cfg.teeth);
@@ -218,7 +225,7 @@ bool trigger_setup(decoder *d,trig_settings cfg) {
             for(unsigned i=0;i<w->count;i++) d->spans[i]=3600/n;
             d->spans[cfg.extra-gap-1]*=gap+1;
             d->spans[w->count-1]*=gap+1;
-        }else if(w && !w->steps && !adaptive(cfg.teeth)){
+        }else if(w && !w->steps && cfg.teeth!=162 && cfg.teeth!=163 && !adaptive(cfg.teeth)){
             unsigned pitch=3600/(w->count-1),gap=cfg.extra;
             if(!gap || gap>=pitch || (gap>pitch/2?2*gap-pitch:pitch-2*gap)*6<pitch){
                 d->report.fault=TR_CONFIG;return false;
