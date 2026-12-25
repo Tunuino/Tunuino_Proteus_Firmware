@@ -41,6 +41,8 @@ static int map_valid(const uint8_t *p,unsigned id){
     for(unsigned i=4*n;i<TEXT_SIZE;i++)if(p[i])return 0;
     return 1;
 }
+enum { WB_OFFSET=1768 };
+_Static_assert(WB_OFFSET+WB_SIZE<TEXT_SIZE,"sensor calibration storage");
 static int journal(uint8_t *body,int write,unsigned offset) {
     uint32_t magic=offset==4?0x31434454u:MAGIC;
     unsigned next[2]={0}, active=0;
@@ -65,8 +67,17 @@ static int journal(uint8_t *body,int write,unsigned offset) {
     }
     uint32_t seq=last?last->seq:0;
     uint8_t *text=body+24;
+    int sensor=offset==4 && write==16;
     int edit=offset==4 && write>=10 && write<=12;
     int bundle=offset==4 && last && last->magic==SET;
+    const uint8_t *profile=bundle?last[-1].text+WB_OFFSET:NULL;
+    if(offset==4 && write==18){wb_load(profile);return 1;}
+    if(offset==4 && write==17){
+        memcpy(body+20,&seq,4);
+        memset(text,0,TEXT_SIZE);
+        if(profile)memcpy(text,profile,WB_SIZE);
+        return 1;
+    }
     if(offset==4 && write==20){
         if(!bundle || timed_busy())return 0;
         const uint8_t *pages[]={last[-3].text,last[-2].text,last[-1].text};
@@ -74,7 +85,8 @@ static int journal(uint8_t *body,int write,unsigned offset) {
     }
     if(offset==4 && write>=13 && write<=15){
         memcpy(body+20,&seq,4);
-        if(bundle)memcpy(text,last[(int)write-16].text,TEXT_SIZE);else memset(text,0,TEXT_SIZE);
+        memset(text,0,TEXT_SIZE);
+        if(bundle)memcpy(text,last[(int)write-16].text,WB_OFFSET);
         return 1;
     }
     if(write) {
@@ -82,7 +94,7 @@ static int journal(uint8_t *body,int write,unsigned offset) {
         memcpy(&expected,body+20,4);
         if(expected!=seq || text[TEXT_SIZE-1]) return 0;
         // Merge with the current companion section only after revision check.
-        if(offset==4 && !edit){
+        if(offset==4 && !edit && !sensor){
             if(write==4){
                 memmove(text+ALT_OFFSET,text,ALT_SIZE);
                 if(last)memcpy(text,last->text,ALT_OFFSET);
@@ -98,9 +110,9 @@ static int journal(uint8_t *body,int write,unsigned offset) {
                 if(last)memcpy(text,last->text,12);else memset(text,0,12);
             }else if(last)memcpy(text+12,last->text+12,TEXT_SIZE-12);
         }
-        if(edit?(!bundle || memcmp(last[write-13].text,text,TEXT_SIZE)):(!last || memcmp(last->text,text,TEXT_SIZE))) {
+        if(sensor?(!profile || memcmp(profile,text,WB_SIZE)):edit?(!bundle || memcmp(last[write-13].text,text,WB_OFFSET)):(!last || memcmp(last->text,text,TEXT_SIZE))) {
             if(seq==UINT32_MAX) return 0;
-            unsigned slots=edit||bundle?4:1;
+            unsigned slots=sensor||edit||bundle?4:1;
             if(next[active]+slots>COUNT)active^=1;
             int erase=next[active]+slots>COUNT;
             unsigned slot=erase?0:next[active];
@@ -110,6 +122,10 @@ static int journal(uint8_t *body,int write,unsigned offset) {
                     memset(&n,0,sizeof n);n.magic=PART+j;n.seq=seq+1;n.valid=VALID;
                     if(edit && write==10+j)memcpy(n.text,text,TEXT_SIZE);
                     else if(bundle)memcpy(n.text,last[j-3].text,TEXT_SIZE);
+                    if(j==2){
+                        if(sensor)memcpy(n.text+WB_OFFSET,text,WB_SIZE);
+                        else if(profile)memcpy(n.text+WB_OFFSET,profile,WB_SIZE);
+                    }
                     n.crc=image_crc((const uint8_t*)&n,offsetof(note_t,crc));
                     if(!note_program(active+offset,slot,&n,erase) ||
                        memcmp(note_bank(active+offset)+slot,&n,sizeof n))return 0;
@@ -117,7 +133,7 @@ static int journal(uint8_t *body,int write,unsigned offset) {
                 }
             }
             memset(&n,0,sizeof n);n.magic=slots==4?SET:magic;n.seq=seq+1;n.valid=VALID;
-            if(!edit)memcpy(n.text,text,TEXT_SIZE);
+            if(!edit && !sensor)memcpy(n.text,text,TEXT_SIZE);
             else if(last)memcpy(n.text,last->text,TEXT_SIZE);
             n.crc=image_crc((const uint8_t*)&n,offsetof(note_t,crc));
             if(!note_program(active+offset,slot,&n,erase)) return 0;
@@ -127,13 +143,18 @@ static int journal(uint8_t *body,int write,unsigned offset) {
         }
     }
     memcpy(body+20,&seq,4);
-    if(edit)memcpy(text,last[write-13].text,TEXT_SIZE);
+    if(sensor){memset(text,0,TEXT_SIZE);memcpy(text,last[-1].text+WB_OFFSET,WB_SIZE);}
+    else if(edit)memcpy(text,last[write-13].text,WB_OFFSET);
     else if(last) memcpy(text,last->text,TEXT_SIZE);
     else memset(text,0,TEXT_SIZE);
     return 1;
 }
 
 static uint8_t packet[NOTE_PACKET];
+void wb_boot(void){
+    wb_load(NULL);
+    journal(packet+2,18,4);
+}
 static unsigned have;
 static uint32_t last_byte;
 #include "sha256.h"
@@ -231,6 +252,18 @@ static int cylinder_query(uint8_t *b){
 static int access_request(uint8_t *b) {
     if(!journal(policy,0,2)) { unlocked=0; return 0; }
     int active=policy[24];
+    if(!memcmp(b,"TNWBGET1",8)||!memcmp(b,"TNWBPUT1",8)){
+        if(active && !unlocked)return 0;
+        int put=b[4]=='P';
+        if(put){
+            if(!tdc_idle()||timed_busy()||!wb_profile_valid(b+24))return 0;
+            for(unsigned i=24+WB_SIZE;i<NOTE_BODY;i++)if(b[i])return 0;
+        }
+        if(!journal(b,put?16:17,4))return 0;
+        if(put)wb_load(b+24);
+        wb_report(b+24+WB_SIZE);
+        return 12;
+    }
     if(!memcmp(b,"TNATGET1",8)){
         if(active && !unlocked)return 0;
         memset(b+20,0,NOTE_BODY-20);
@@ -378,7 +411,7 @@ int note_feed(uint8_t b,uint32_t now,const uint8_t *uid,uint8_t *out) {
     if(memcmp(body+8,uid,12) || get_be(body+NOTE_BODY)!=image_crc(body,NOTE_BODY)) return -1;
     int ok=access_request(body);
     if(!ok) memset(body+20,0,NOTE_BODY-20);
-    memcpy(body,ok==11?"TNATLIN1":ok==10?"TNTMLIN1":ok==9?"TNMAPOK1":ok==8?"TNALLIN1":ok==7?"TNOMLIN1":ok==6?"TNOCLIN1":ok==5?"TNOUTMAP":ok==4?"TNSCLIN1":ok==3?"TNCYLIN1":ok==2?"TNPOLI01":ok?"TNNOTE01":"TNERROR1",8);
+    memcpy(body,ok==12?"TNWBLIN1":ok==11?"TNATLIN1":ok==10?"TNTMLIN1":ok==9?"TNMAPOK1":ok==8?"TNALLIN1":ok==7?"TNOMLIN1":ok==6?"TNOCLIN1":ok==5?"TNOUTMAP":ok==4?"TNSCLIN1":ok==3?"TNCYLIN1":ok==2?"TNPOLI01":ok?"TNNOTE01":"TNERROR1",8);
     uint32_t crc=image_crc(body,NOTE_BODY);
     for(unsigned i=0;i<4;i++) body[NOTE_BODY+i]=(uint8_t)(crc>>(24-8*i));
     memcpy(out,packet,NOTE_PACKET);

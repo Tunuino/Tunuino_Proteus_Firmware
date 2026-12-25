@@ -153,9 +153,16 @@ bool schedule_preview(const uint8_t *in,uint8_t *out,const struct engine_setting
 
 static const sensor_report *sample;
 static uint32_t sample_now;
+static uint8_t wb[WB_SIZE];
+static bool configured;
+static uint32_t last_adc,engine_ms;
+static unsigned invalid=3;
+static bool seen_adc;
+static void wb_step(void);
 void schedule_sample(const sensor_report *s,uint32_t now){
     sample=s;
     sample_now=now;
+    wb_step();
 }
 // 4 byte point count followed by 16 pairs of unsigned big-endian integers.
 // Unlike the VE surface, an electrical curve may never clamp at its ends.
@@ -180,21 +187,80 @@ bool schedule_resolve(uint8_t *p){
     if((sample->valid&mask)!=mask ||
        ((sample->missing|sample->low|sample->high|sample->config)&mask) ||
        (sample->supply&(5u|(rail?1u<<(rail-1):0u))))return false;
-    int32_t pa,mk,dead,dwell,mv=sample->value[15];
+    int32_t pa=0,mk,dead,dwell,mv=sample->value[15];
     if(mv<=0 || sample->value[av]<=0 || sample->value[at]<=0 ||
-       !curve(cfg+8,sample->value[av],1,2000000,&pa) ||
+       (configured?(av!=wb[4] || rail!=wb[6] || (invalid&1)):
+                       !curve(cfg+8,sample->value[av],1,2000000,&pa)) ||
        !curve(cfg+140,sample->value[at],100000,1000000,&mk) ||
        !curve(cfg+272,mv,0,1000000,&dead) ||
        !curve(cfg+404,mv,1,1000000,&dwell))return false;
+    if(configured)pa=(int32_t)feedback.pa;
     write32(p+4,pa);write32(p+8,(mk+500)/1000);
     write32(p+24,dead);write32(p+28,dwell);
     return true;
 }
 
-void autotune_feedback(uint32_t ms,uint32_t pa,uint32_t lambda_milli,
-                       uint32_t correction_milli,unsigned flags){
-    feedback.ms=ms;feedback.pa=pa;feedback.lambda=lambda_milli;
-    feedback.correction=correction_milli;feedback.flags=flags;
+// WB01: AV indices, MAP supply and two curves. Count + up to 15 pairs each.
+bool wb_profile_valid(const uint8_t *p){
+    if(memcmp(p,"WB01",4) || p[4]>=11 || p[5]>=11 || p[4]==p[5] || p[6]>2 || p[7])return false;
+    for(unsigned t=0;t<2;t++){
+        const uint8_t *a=p+8+t*124;
+        unsigned n=read32(a);
+        if(n<2 || n>15)return false;
+        int direction=0;
+        for(unsigned j=0;j<n;j++){
+            unsigned mv=read32(a+4+8*j),v=read32(a+8+8*j);
+            if(mv>5000 || (t?(v<100 || v>5000):(!v || v>2000000)))return false;
+            if(j){
+                unsigned prev=read32(a+8*j);
+                int step=v>prev?1:-1;
+                if(mv<=read32(a+8*j-4)||v==prev||(direction && direction!=step))return false;
+                direction=step;
+            }
+        }
+        for(unsigned j=4+8*n;j<124;j++)if(a[j])return false;
+    }
+    return true;
+}
+void wb_load(const uint8_t *p){
+    configured=p && wb_profile_valid(p);
+    if(configured)memcpy(wb,p,WB_SIZE);
+    seen_adc=false;invalid=3;
+    memset(&feedback,0,sizeof feedback);
+}
+static void wb_step(void){
+    if(!configured || !sample || sample_now-sample->ms>200){
+        invalid=3;seen_adc=false;feedback.flags=0;return;
+    }
+    if(seen_adc && last_adc==sample->ms)return;
+    seen_adc=true;last_adc=sample->ms;
+    feedback.ms=last_adc;
+    feedback.pa=feedback.lambda=0;
+    feedback.flags=0;
+    invalid=0;
+    for(unsigned t=0;t<2;t++){
+        unsigned ch=wb[4+t],bit=1u<<ch;
+        int32_t mv=sample->value[ch],v;
+        if(!(sample->valid&bit) || ((sample->missing|sample->low|sample->high|sample->config)&bit) ||
+           (!t && wb[6] && (sample->supply&(4u|(1u<<(wb[6]-1))))) ||
+           mv<=0 || mv>=5000 ||
+           !curve(wb+8+124*t,mv,t?100:1,t?5000:2000000,&v)){
+            invalid|=1u<<t;
+        }else if(t)feedback.lambda=v;else feedback.pa=v;
+    }
+    if(!invalid)feedback.flags=AT_SENSOR_OK;
+}
+void wb_report(uint8_t *out){
+    write32(out,feedback.ms);write32(out+4,configured?invalid:7);
+    write32(out+8,(invalid&1)?0:feedback.pa);
+    write32(out+12,(invalid&2)?0:feedback.lambda);
+}
+// Called by actual engine control only, never by the virtual scheduler.
+void autotune_engine(uint32_t ms,uint32_t correction_milli,unsigned flags){
+    engine_ms=ms;
+    feedback.correction=correction_milli;
+    feedback.flags=(feedback.flags&AT_SENSOR_OK)|(flags&(AT_RUNNING|AT_CUT|AT_ACCEL|AT_WARM));
+    if(!(flags&AT_SENSOR_OK))feedback.flags=0;
 }
 static unsigned nearest_index(const int32_t *axis,unsigned size,int32_t value){
     unsigned i=0;
@@ -210,7 +276,7 @@ void autotune_report(uint8_t *out,const trig_report *r,bool diagnostic){
     else if(!(flags&AT_SENSOR_OK) || sample_now-feedback.ms>250 ||
             !feedback.pa || feedback.pa>2000000 || feedback.lambda<500 || feedback.lambda>1500)status=2;
     else if(!r || !r->enabled || !r->sync || !r->phase || r->fault!=TR_OK || r->rpm<600 || r->rpm>30000)status=3;
-    else if(!(flags&AT_RUNNING) || !(flags&AT_WARM))status=4;
+    else if(sample_now-engine_ms>200 || !(flags&AT_RUNNING) || !(flags&AT_WARM))status=4;
     else if(flags&AT_CUT)status=5;
     else if(flags&AT_ACCEL)status=6;
     else if(!ready || !stored)status=7;

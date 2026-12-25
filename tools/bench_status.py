@@ -36,6 +36,32 @@ def inspect(port):
     return ".".join(map(str, version)), identity[20:].hex().upper(), struct.unpack(">III", stats[8:20])
 
 
+def wb_pack(cfg):
+    av,wide,rail=cfg["map_av"],cfg["lambda_av"],cfg["map_rail"]
+    if not (1<=av<=11 and 1<=wide<=11 and av!=wide and rail in (0,1,2)):
+        raise ValueError("Choose distinct AV1..AV11 channels and MAP rail 0, 1 or 2")
+    out=struct.pack(">4s4B",b"WB01",av-1,wide-1,rail,0)
+    for name,lo,hi in (("map_mv_pa",1,2000000),("lambda_mv_milli",100,5000)):
+        pts=cfg[name]
+        if not 2<=len(pts)<=15 or any(not 0<=x<=5000 or not lo<=y<=hi for x,y in pts):
+            raise ValueError(name)
+        direction=1 if pts[1][1]>pts[0][1] else -1
+        if any(b[0]<=a[0] or direction*(b[1]-a[1])<=0 for a,b in zip(pts,pts[1:])):
+            raise ValueError("Invalid curve: "+name)
+        out+=(struct.pack(">I",len(pts))+b"".join(struct.pack(">II",*point) for point in pts)).ljust(124,bytes(1))
+    return out
+
+def wb_io(port,uid,edit=None,revision=0):
+    serial=bytes.fromhex(uid)
+    cmd=(b"TNWBGET1" if edit is None else b"TNWBPUT1")+serial+struct.pack("<I",revision)+(edit or b"")
+    port.write(frame(cmd.ljust(2056,bytes(1))))
+    packet=port.read(2062)
+    if len(packet)!=2062 or frame(packet[2:-4])!=packet or packet[2:22]!=b"TNWBLIN1"+serial:
+        raise ValueError("WB01 rejected or not confirmed")
+    ms,status,pa,lam=struct.unpack_from(">4I",packet,282)
+    return struct.unpack_from("<I",packet,22)[0],packet[26:282],dict(ms=ms,status=status,
+        map_kpa=None if status&1 else pa/1000,lambda_value=None if status&2 else lam/1000)
+
 def read_inputs(port):
     pages = []
     for cmd in (b"TNINPUT0", b"TNINPUT1", b"TNINPUT2"):
@@ -409,6 +435,8 @@ if __name__ == "__main__":
     parser.add_argument("--continuous-test",action="store_true",help="Track teeth on TIM2 for five seconds, virtual outputs")
     parser.add_argument("--output-map",type=int,choices=range(1,13),metavar="CYLINDERS",
                         help="Read Proteus v0.7 cylinder wiring only, without changing settings")
+    parser.add_argument("--wb-status",action="store_true",help="Read calibrated MAP and external lambda")
+    parser.add_argument("--wb-save",metavar="JSON",help="Save both calibration curves for the UID specified in the file")
     args = parser.parse_args()
     if args.continuous_test:args.timer_test=True
     if args.timer_test and not args.schedule_json:parser.error("--timer-test requires --schedule-json")
@@ -483,6 +511,19 @@ if __name__ == "__main__":
         parser.error("Select a wheel explicitly")
     with serial.Serial(args.port, 115200, timeout=2, write_timeout=2) as device:
         version, uid, counters = inspect(device)
+        if args.wb_status or args.wb_save:
+            import json
+            if tuple(map(int,version.split(".")))<(0,1,50):parser.error("Requires firmware 0.1.50")
+            rev,profile,values=wb_io(device,uid)
+            if args.wb_save:
+                with open(args.wb_save,encoding="utf8") as f:spec=json.load(f)
+                if spec["uid"].upper()!=uid.upper():parser.error("ECU UID mismatch")
+                edit=wb_pack(spec)
+                ack=wb_io(device,uid,edit,rev)
+                rev,profile,values=wb_io(device,uid)
+                if ack[:2]!=(rev,edit) or profile!=edit:raise ValueError("WB01 readback failed")
+            print(json.dumps(dict(uid=uid,revision=rev,configured=profile[:4]==b"WB01",**values)))
+            raise SystemExit(0)
         if args.output_map:
             if tuple(map(int,version.split(".")))<(0,1,41):parser.error("Requires firmware 0.1.41")
             print("Proteus v0.7 defaults (read only, outputs inhibited)")

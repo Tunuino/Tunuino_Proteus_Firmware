@@ -35,6 +35,7 @@ static char serial[25];
 #ifndef LOADER
 #include "status.h"
 #include "notes.h"
+void wb_boot(void);
 #include "../config/schedule.h"
 #include "../inputs/acquisition.h"
 void tud_cdc_line_state_cb(uint8_t itf,bool dtr,bool rts) {
@@ -156,6 +157,7 @@ int main(void) {
         set_leds(LED_ERROR);
         for(;;) {}
     }
+    wb_boot();
     inputs_init(ticks);
     capture_init();
     parser.configure=capture_configure;

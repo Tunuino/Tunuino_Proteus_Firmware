@@ -14,7 +14,7 @@ def feed(data):
             replies.append(response.raw)
     return replies
 request=frame(b"TUNUINO?")
-body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,49])+b'TN01'+uid
+body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,50])+b'TN01'+uid
 expected=frame(body)
 for i in range(len(request)):
     bad=bytearray(request)
@@ -48,7 +48,7 @@ for i in range(len(stat)):
     bad=bytearray(stat)
     bad[i]^=1
     assert not feed(bad)
-assert inspect_board(BenchPort())==("0.1.49",uid.hex().upper(),(0,3,4))
+assert inspect_board(BenchPort())==("0.1.50",uid.hex().upper(),(0,3,4))
 assert feed(info+request)==[frame(b"TNINFO01"+bytes(6)+bytes([15])+bytes(5)+uid),expected]
 print("PASS: TNSTAT01 counters, damaged frames, UID and bench client")
 
@@ -598,18 +598,71 @@ def auto_report():
     result,out=exchange(frame((b"TNATGET1"+uid).ljust(2056,bytes(1))))
     assert result==2 and frame(out.raw[2:-4])==out.raw and out.raw[2:10]==b'TNATLIN1'
     return struct.unpack_from(">11I",out.raw,22)
-notes.schedule_sample(None,500)
-assert auto_report()[1]==2
+from tools.bench_status import wb_io,wb_pack
+def wb_transfer(edit=None,revision=0):
+    return wb_io(CylinderPort(),uid.hex(),edit,revision)
+def reject_wb(edit,revision):
+    try:wb_transfer(edit,revision)
+    except ValueError:return
+    raise AssertionError("Invalid WB write accepted")
+notes.wb_boot()
+assert wb_transfer()[2]["status"]==7
+cal_wb=wb_pack(dict(map_av=1,lambda_av=2,map_rail=1,
+    map_mv_pa=[[500,30000],[2500,130000],[4500,230000]],
+    lambda_mv_milli=[[500,1250],[4500,850]]))
+rev=wb_transfer()[0]
+reject_wb(cal_wb,rev-1)
+reject_wb(cal_wb[:5]+bytes(1)+cal_wb[6:],rev)
+reject_wb(cal_wb[:20]+cal_wb[12:16]+cal_wb[24:],rev)
+busy.value=1
+reject_wb(cal_wb,rev)
+busy.value=0
+assert wb_transfer(cal_wb,rev)[:2]==(rev+1,cal_wb)
+rev+=1
+assert wb_transfer(cal_wb,rev)[:2]==(rev,cal_wb)
+assert tm(2)==(rev,planes[2])
+for j in range(34):
+    planes[2]=plane(20,20,1100+j)
+    assert tm(2,rev,planes[2])==(rev+1,planes[2])
+    rev+=1
+    assert wb_transfer()[:2]==(rev,cal_wb)
+flag.value=1
+reject_wb(cal_wb[:5]+bytes([2])+cal_wb[6:],rev)
+flag.value=0
+notes.note_reset()
+notes.wb_boot()
+assert wb_transfer()[:2]==(rev,cal_wb)
+report=(c.c_uint32*26)()
+report[0]=490;report[1]=3;report[7]=1500;report[8]=2500
+notes.schedule_sample(report,500)
+assert wb_transfer()[2]==dict(ms=490,status=0,map_kpa=80.0,lambda_value=1.05)
+assert auto_report()[1]==4
+for idx,val,reason in [(7,499,1),(8,4501,2),(6,1,1),(1,0,3),(8,0,2),(7,5000,1)]:
+    prev=report[idx];report[idx]=val;report[0]+=1
+    notes.schedule_sample(report,500)
+    assert wb_transfer()[2]["status"]==reason
+    assert auto_report()[1]==2
+    report[idx]=prev
+notes.schedule_sample(report,800)
+assert wb_transfer()[2]["status"]==3
+report[0]=490
+notes.schedule_sample(report,500)
+notes.tdc_select(key)
+assert tdc_io()[1]==cal(900)
+notes.fake_edge(4500,1,1)
+cylinder_status(CylinderPort(),uid.hex(),cal(900),[1,3,4,2],4,None,stored)
 for flags,reason in [(19,0),(23,5),(27,6),(3,4),(18,2)]:
-    notes.autotune_feedback(490,80000,1050,1000,flags)
+    report[0]+=1;notes.schedule_sample(report,500)
+    notes.autotune_engine(490,1000,flags)
     sample_at=auto_report()
     assert sample_at[1]==reason,sample_at
-    if not reason:assert sample_at==(490,0,1000,80000,1050,1000,1000,8,2,1000,zlib.crc32(planes[0][:1768]))
-notes.autotune_feedback(249,80000,1050,1000,19)
+    if not reason:assert sample_at==(491,0,1000,80000,1050,1000,1000,8,2,1000,zlib.crc32(planes[0][:1768]))
+notes.schedule_sample(report,800)
 assert auto_report()[1]==2
-notes.autotune_feedback(490,80000,1050,1000,19)
+notes.schedule_sample(report,500)
+notes.autotune_engine(490,1000,19)
 notes.fake_edge(4500,0,0)
 assert auto_report()[1]==3
 notes.note_reset()
 assert auto_report()[1]==2
-print("PASS: AutoTune USB, target lookup, VE CRC, missing sensor, cut, acceleration, cold, stale, sync loss, disconnect")
+print("PASS: WB01 persistent calibration, ADC interpolation, stale, rail faults, power loss, map isolation, AutoTune cut, acceleration, sync and disconnect")

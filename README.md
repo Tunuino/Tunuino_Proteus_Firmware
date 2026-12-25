@@ -1,9 +1,9 @@
-# Tunuino Proteus 0.7 — USB bench bootloader v1 and firmware 0.1.49
+# Tunuino Proteus 0.7 — USB bench bootloader v1 and firmware 0.1.50
 
 Bench development only, STM32F427ZG and 8 MHz HSE. No engine control. Use an isolated board without loads. This changes the flash layout. Never install on a running vehicle. A verified full backup and independent ROM DFU recovery are prerequisites. Hardware testing is pending.
 
 * First installation: only Proteus-F427-v07-first-install.hex combines loader and application. The two ELF and raw component files are for debugging. Do not write app.bin at flash base.
-* Updates: Tunuino-Proteus-0.1.49.firmware is a Tunuino-specific container, incompatible with MaxxECU files.
+* Updates: Tunuino-Proteus-0.1.50.firmware is a Tunuino-specific container, incompatible with MaxxECU files.
 * Sectors 0–1 hold the loader (32 KiB). Sectors 2–4 hold a 512-byte header and up to 97792 bytes of application. The USB loader has no erase operations beyond sector 4. The first-install programmer must avoid mass erase. This does not certify existing calibrations for use with this firmware.
 * The application returns its UID and version via TUNUINO? on CAFE:4001. A framed TUNUINO:BOOT request resets into CAFE:4002 via a one-shot RAM flag. No valid image also selects the loader. USB IDs are for bench use only.
 * In boot mode, send ASCII TNINFO000001 to identify. TNUPDATE followed by little-endian uint32 package size requests staging. Wait for SEND then transfer the package. Wait for READY. Only TNCOMMIT followed by the four CRC bytes from offset 20 initiates programming. Idle timeout before commit is 10 seconds. Success resets the board. Recheck identity after reconnect. CRC32 detects corruption, not authenticity. Use only locally trusted images on an isolated USB connection.
@@ -334,3 +334,23 @@ autotune_feedback is the internal boundary for synchronized, calibrated
 engine feedback. No controller, MAP calibration or physical fueling loop
 is assumed. This build has no hardware producer and returns inhibited.
 No diagnostic or USB command injects measurements. No automatic flash writes.
+
+### External analog wideband and absolute MAP (0.1.50)
+Use tools/bench_status.py PORT --wb-status. Status bits 1 MAP invalid,
+2 lambda invalid, 4 configuration absent. No default calibration. Use
+--wb-save FILE.json for a UID-checked commit and readback. Required fields:
+uid (24 hex characters), map_av and lambda_av (distinct 1..11), map_rail
+(0 independent, 1 or 2 monitored), map_mv_pa and lambda_mv_milli.
+Each curve has 2..15 [millivolts, value] pairs ordered by increasing
+input and strictly monotonic output, absolute Pa and lambda times 1000.
+Use the external controller's transfer data and exclude fault voltages.
+Endpoints at 0 and 5000 mV may define a curve but readings at the rails
+are rejected. A valid analog range alone cannot establish controller readiness.
+Stored MAP takes precedence for SD01 with matching MAP input and rail.
+Calibration occupies bytes 1768..2023 of the ignition journal page and is
+excluded from map transfers. Older firmware may lose this calibration.
+TNWBGET1 / TNWBPUT1 return TNWBLIN1, revision, 256 bytes WB01, then
+BE sample ms, status, absolute Pa and lambda thousandths.
+No CAN decoder or direct LSU driver. AutoTune requires actual engine feedback
+including controller ready, warm state, cuts, acceleration and trim. The
+virtual scheduler never asserts these. No physical output enable.
