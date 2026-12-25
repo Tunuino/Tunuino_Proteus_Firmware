@@ -14,7 +14,7 @@ def feed(data):
             replies.append(response.raw)
     return replies
 request=frame(b"TUNUINO?")
-body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,43])+b'TN01'+uid
+body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,44])+b'TN01'+uid
 expected=frame(body)
 for i in range(len(request)):
     bad=bytearray(request)
@@ -48,7 +48,7 @@ for i in range(len(stat)):
     bad=bytearray(stat)
     bad[i]^=1
     assert not feed(bad)
-assert inspect_board(BenchPort())==("0.1.43",uid.hex().upper(),(0,3,4))
+assert inspect_board(BenchPort())==("0.1.44",uid.hex().upper(),(0,3,4))
 assert feed(info+request)==[frame(b"TNINFO01"+bytes(6)+bytes([15])+bytes(5)+uid),expected]
 print("PASS: TNSTAT01 counters, damaged frames, UID and bench client")
 
@@ -416,6 +416,41 @@ notes.note_reset()
 assert modes_io()==(1,1) and outputs_io()==(1,bytes(92)) and tdc_io()==(1,bytes(12))
 print("PASS: output modes profile restrictions, idle, interrupted write, restart and isolation")
 
+def alt_io(seq=0,val=None,fail=False):
+    request=(b'TNALGET1' if val is None else b'TNALPUT1')+uid+struct.pack('<I',seq)+(val or b'').ljust(2032,bytes(1))
+    result,out=exchange(frame(request))
+    assert result==2 and frame(out.raw[2:-4])==out.raw
+    assert out.raw[2:10]==(b'TNERROR1' if fail else b'TNALLIN1')
+    assert not any(out.raw[1941:-4])
+    return struct.unpack_from('<I',out.raw,22)[0],out.raw[26:1941]
+def alt_table(v):
+    return bytes([2,1,1,1,3])+b'RPM'+struct.pack('<qq',0,2000000000)+bytes(18)+struct.pack('<BHH',1,v,v+1)
+alt=b'AL01'+struct.pack('<B6H',15,1420,1000,200,200,100,900)+alt_table(1420)+alt_table(900)
+assert alt_io()==(1,bytes(1915))
+busy.value=1
+alt_io(1,alt,True)
+busy.value=0
+for pos,val in [(4,16),(7,0),(13,255),(17,0),(17,65),(18,64),(len(alt)-1,255)]:
+    bad=bytearray(alt);bad[pos]=val
+    if pos==7:bad[8]=0
+    if pos==13:bad[14]=255
+    alt_io(1,bad,True)
+flag.value=1
+alt_io(1,alt,True)
+flag.value=0
+assert alt_io()==(1,bytes(1915))
+expected=alt.ljust(1915,bytes(1))
+assert alt_io(1,alt)==(2,expected) and alt_io(2,alt)==(2,expected)
+alt_io(1,alt,True)
+notes.note_reset()
+assert outputs_io(2,oc)==(3,oc)
+notes.tdc_select(key)
+assert tdc_io(3,cal(900))==(4,cal(900))
+assert alt_io()==(4,expected) and modes_io()==(4,1)
+fixed=alt[:4]+bytes([0])+alt[5:]
+assert alt_io(4,fixed)==(5,fixed.ljust(1915,bytes(1)))
+assert outputs_io()==(5,oc) and tdc_io()==(5,cal(900))
+print("PASS: alternator fixed/table, malformed packets, interruption, revision, TDC/OC/OM isolation")
 # F11 packets with TRIGGER on D1 and CAM/HOME on D2.
 for first,second,profile in [(1,2,128),(2,1,3),(2,1,36)]:
     notes.setup()

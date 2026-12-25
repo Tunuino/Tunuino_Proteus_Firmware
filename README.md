@@ -1,9 +1,9 @@
-# Tunuino Proteus 0.7 — USB bench bootloader v1 and firmware 0.1.43
+# Tunuino Proteus 0.7 — USB bench bootloader v1 and firmware 0.1.44
 
 Bench development only, STM32F427ZG and 8 MHz HSE. No engine control. Use an isolated board without loads. This changes the flash layout. Never install on a running vehicle. A verified full backup and independent ROM DFU recovery are prerequisites. Hardware testing is pending.
 
 * First installation: only Proteus-F427-v07-first-install.hex combines loader and application. The two ELF and raw component files are for debugging. Do not write app.bin at flash base.
-* Updates: Tunuino-Proteus-0.1.43.firmware is a Tunuino-specific container, incompatible with MaxxECU files.
+* Updates: Tunuino-Proteus-0.1.44.firmware is a Tunuino-specific container, incompatible with MaxxECU files.
 * Sectors 0–1 hold the loader (32 KiB). Sectors 2–4 hold a 512-byte header and up to 97792 bytes of application. The USB loader has no erase operations beyond sector 4. The first-install programmer must avoid mass erase. This does not certify existing calibrations for use with this firmware.
 * The application returns its UID and version via TUNUINO? on CAFE:4001. A framed TUNUINO:BOOT request resets into CAFE:4002 via a one-shot RAM flag. No valid image also selects the loader. USB IDs are for bench use only.
 * In boot mode, send ASCII TNINFO000001 to identify. TNUPDATE followed by little-endian uint32 package size requests staging. Wait for SEND then transfer the package. Wait for READY. Only TNCOMMIT followed by the four CRC bytes from offset 20 initiates programming. Idle timeout before commit is 10 seconds. Success resets the board. Recheck identity after reconnect. CRC32 detects corruption, not authenticity. Use only locally trusted images on an isolated USB connection.
@@ -275,3 +275,11 @@ accepts only the exact v0.7 profile while idle and unlocked. Saving Output
 Config also records OM01 in the same transaction. Readback is metadata,
 not electrical measurement. No GPIO, bridge or driver programming.
 Firmware 0.1.42 can discard OM01 when rewriting Output Config.
+
+### Alternator settings (0.1.44)
+TNALGET1 / TNALPUT1 share the protected journal and revision with TDC/OC/OM.
+AL01 flags: enable, inverted, voltage table, duty table. Then LE uint16 fields:
+centivolts, Hz, P and I in tenths, min/max in tenths of a percent. Both maps
+include dimensions, freeze, UTF8 axis names, signed int64 millionths, lock
+bits and uint16 cells. Shared 1915 byte budget. No PWM or GPIO actuation.
+Older firmware can discard these settings when writing the same journal.

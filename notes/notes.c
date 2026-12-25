@@ -1,6 +1,8 @@
 #include "../inputs/timed.h"
 #include "../config/schedule.h"
 #include "notes.h"
+#include "../config/alternator.h"
+_Static_assert(ALT_OFFSET+ALT_SIZE==TEXT_SIZE-1,"alternator layout");
 #include "../config/routes.h"
 #include "../config/engine.h"
 #include "package.h"
@@ -46,11 +48,16 @@ static int journal(uint8_t *body,int write,unsigned offset) {
         if(expected!=seq || text[TEXT_SIZE-1]) return 0;
         // Merge with the current companion section only after revision check.
         if(offset==4){
-            if(write==3){
+            if(write==4){
+                memmove(text+ALT_OFFSET,text,ALT_SIZE);
+                if(last)memcpy(text,last->text,ALT_OFFSET);
+                else memset(text,0,ALT_OFFSET);
+            }else if(write==3){
                 if(last)memcpy(text,last->text,TEXT_SIZE);
                 else memset(text,0,TEXT_SIZE);
                 memcpy(text+MODES_OFFSET,modes,sizeof modes);
             }else if(write==2){
+                if(last)memcpy(text+ALT_OFFSET,last->text+ALT_OFFSET,ALT_SIZE);
                 memcpy(text+MODES_OFFSET,modes,sizeof modes);
                 memmove(text+12,text,92);
                 if(last)memcpy(text,last->text,12);else memset(text,0,12);
@@ -164,6 +171,19 @@ static int cylinder_query(uint8_t *b){
 static int access_request(uint8_t *b) {
     if(!journal(policy,0,2)) { unlocked=0; return 0; }
     int active=policy[24];
+    if(!memcmp(b,"TNALGET1",8) || !memcmp(b,"TNALPUT1",8)){
+        if(active && !unlocked)return 0;
+        int put=b[4]=='P';
+        if(put){
+            if(!tdc_idle() || !alt_valid(b+24))return 0;
+            for(unsigned i=24+ALT_SIZE;i<NOTE_BODY;i++)if(b[i])return 0;
+        }
+        if(!journal(b,put?4:0,4))return 0;
+        memmove(b+24,b+24+ALT_OFFSET,ALT_SIZE);
+        memset(b+24+ALT_SIZE,0,NOTE_BODY-24-ALT_SIZE);
+        if(!alt_valid(b+24))for(unsigned i=24;i<24+ALT_SIZE;i++)if(b[i])return 0;
+        return 8;
+    }
     if(!memcmp(b,"TNOMGET1",8) || !memcmp(b,"TNOMPUT1",8)){
         if(active && !unlocked)return 0;
         int put=b[4]=='P';
@@ -277,7 +297,7 @@ int note_feed(uint8_t b,uint32_t now,const uint8_t *uid,uint8_t *out) {
     if(memcmp(body+8,uid,12) || get_be(body+NOTE_BODY)!=image_crc(body,NOTE_BODY)) return -1;
     int ok=access_request(body);
     if(!ok) memset(body+20,0,NOTE_BODY-20);
-    memcpy(body,ok==7?"TNOMLIN1":ok==6?"TNOCLIN1":ok==5?"TNOUTMAP":ok==4?"TNSCLIN1":ok==3?"TNCYLIN1":ok==2?"TNPOLI01":ok?"TNNOTE01":"TNERROR1",8);
+    memcpy(body,ok==8?"TNALLIN1":ok==7?"TNOMLIN1":ok==6?"TNOCLIN1":ok==5?"TNOUTMAP":ok==4?"TNSCLIN1":ok==3?"TNCYLIN1":ok==2?"TNPOLI01":ok?"TNNOTE01":"TNERROR1",8);
     uint32_t crc=image_crc(body,NOTE_BODY);
     for(unsigned i=0;i<4;i++) body[NOTE_BODY+i]=(uint8_t)(crc>>(24-8*i));
     memcpy(out,packet,NOTE_PACKET);
