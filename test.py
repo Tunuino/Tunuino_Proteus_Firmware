@@ -14,7 +14,7 @@ def feed(data):
             replies.append(response.raw)
     return replies
 request=frame(b"TUNUINO?")
-body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,36])+b'TN01'+uid
+body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,37])+b'TN01'+uid
 expected=frame(body)
 for i in range(len(request)):
     bad=bytearray(request)
@@ -48,14 +48,14 @@ for i in range(len(stat)):
     bad=bytearray(stat)
     bad[i]^=1
     assert not feed(bad)
-assert inspect_board(BenchPort())==("0.1.36",uid.hex().upper(),(0,3,4))
+assert inspect_board(BenchPort())==("0.1.37",uid.hex().upper(),(0,3,4))
 assert feed(info+request)==[frame(b"TNINFO01"+bytes(6)+bytes([15])+bytes(5)+uid),expected]
 print("PASS: TNSTAT01 counters, damaged frames, UID and bench client")
 
 import urllib.request, hmac
 for filename in ('sha256.c','sha256.h'):
     urllib.request.urlretrieve('https://raw.githubusercontent.com/B-Con/crypto-algorithms/cfbde48414baacf51fc7c74f275190881f037d32/'+filename,filename)
-subprocess.run(["cc","-Wall","-Wextra","-Werror","-fPIC","-shared","-I.","sha256.c","-Inotes","-Iboot","notes/notes.c","config/engine.c","tests/notes.c","boot/package.c","-o","notes.so"],check=True)
+subprocess.run(["cc","-Wall","-Wextra","-Werror","-fPIC","-shared","-I.","sha256.c","-Inotes","-Iboot","notes/notes.c","config/engine.c","config/maps.c","config/schedule.c","tests/notes.c","boot/package.c","-o","notes.so"],check=True)
 notes=c.CDLL(str(pathlib.Path("notes.so").resolve()))
 notes.setup()
 tick=0
@@ -248,6 +248,34 @@ for n in range(1,13):
     for j in range(n):
         assert cy((4500+(7200*j+n-1)//n)%7200,1,1,order)["previous_tdc"]==j+1
 print("PASS: saved TDC cylinder order, 1-12, odd fire, two stroke, 360 flip, phase loss")
+cfg=dict(displacement_cc=2000,map_pa=100000,iat_kelvin=300,stoich_milli=14700,
+         flow_cc_min=500,density_mg_ml=750,dead_us=800,dwell_us=3000,
+         injection_btdc_cdeg=36000,reference="start",rpm_axis=[500,1500],
+         map_axis_pa=[50000,150000],ve_milli=[700,900,1100,1300],
+         lambda_milli=[1000]*4,advance_cdeg=[1200]*4)
+def preview(order=[1,3,4,2],**changes):
+    return cylinder_status(CylinderPort(),uid.hex(),cal(900),order,4,None,dict(cfg,**changes))
+notes.fake_edge(4500,1,1)
+plan=preview()
+pulse=round(100000*500/(287.05*300)/14.7*60000000/500/750)+800
+assert plan["period_us"]==120000 and plan["pulse_us"]==pulse,plan
+ev=plan["events"]
+assert len(ev)==16 and ev==sorted(ev,key=lambda item:item[0])
+assert (115000,1,"dwell_start") in ev and (118000,1,"spark") in ev
+assert (60000,1,"injector_open") in ev and (60000+pulse,1,"injector_close") in ev
+assert (60000,1,"injector_close") in preview(reference="end")["events"]
+assert (60000-(pulse+1)//2,1,"injector_open") in preview(reference="center")["events"]
+assert (121000,1,"spark") in preview(advance_cdeg=[-600]*4)["events"]
+assert len(preview(list(range(1,13)))["events"])==48
+for bad in (dict(dead_us=120000),dict(dwell_us=0),dict(flow_cc_min=1),dict(lambda_milli=[0]*4)):
+    try:preview(**bad)
+    except ValueError:pass
+    else:raise AssertionError(bad)
+notes.fake_edge(4500,0,1)
+assert preview()=="720 degree phase required"
+notes.fake_edge(4500,1,0)
+assert preview()=="No synchronized edge"
+print("PASS: schedule interpolation, timing, wrap, invalid inputs, loss of sync and phase")
 notes.tdc_select(b'TNTR'+bytes([2,0,60,2]))
 tdc_io()
 assert not notes.tdc_saved(c.byref(a),c.byref(b))

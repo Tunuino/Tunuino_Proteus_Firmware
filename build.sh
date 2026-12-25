@@ -32,7 +32,7 @@ arm-none-eabi-gcc -std=c11 -mcpu=cortex-m4 -mthumb -Wall -Wextra -Werror -c conf
 arm-none-eabi-gcc -std=c11 -mcpu=cortex-m4 -mthumb -Wall -Wextra -Werror -c config/egt.c -o /tmp/egt.o
 arm-none-eabi-gcc -std=c11 -mcpu=cortex-m4 -mthumb -Wall -Wextra -Werror -c config/warnings.c -o /tmp/warnings.o
 compile boot 0x08000000 32768 -DLOADER boot/loader.c boot/package.c
-compile app 0x08008200 97792 inputs/*.c config/engine.c config/maps.c boot/package.c -Inotes notes/*.c -Ideps/crypto deps/crypto/sha256.c
+compile app 0x08008200 97792 inputs/*.c config/engine.c config/maps.c config/schedule.c boot/package.c -Inotes notes/*.c -Ideps/crypto deps/crypto/sha256.c
 cc -std=c11 -Wall -Wextra -Werror -fPIC -shared boot/package.c -o package.so
 python3 tools/package.py
 arm-none-eabi-objcopy -I binary -O ihex --change-addresses 0x08000000 out/Proteus-F427-v07-first-install.bin out/Proteus-F427-v07-first-install.hex

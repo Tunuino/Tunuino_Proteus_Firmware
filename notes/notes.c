@@ -1,3 +1,4 @@
+#include "../config/schedule.h"
 #include "notes.h"
 #include "../config/engine.h"
 #include "package.h"
@@ -110,6 +111,18 @@ static int cylinder_query(uint8_t *b){
     if(e.mode==MANUAL_TDC)for(unsigned i=0;i<e.cylinders;i++)e.tdc_cdeg[i]=get_be(b+51+i*4);
     uint32_t events[12];
     if(event_angles(&e,events)!=CONFIG_VALID)return 0;
+    if(!memcmp(b,"TNSCGET1",8)){
+        uint8_t *plan=b+1100;
+        memset(plan,0,408);
+        const trig_report *s=snapshot;
+        if(s && s->enabled && s->sync && s->rpm && s->fault==TR_OK){
+            if(e.type==PISTON_4_STROKE && !s->phase)plan[0]=1;
+            else if(!schedule_preview(b+100,plan,&e,s,offset,flip))return 0;
+        }
+        memcpy(b+36,plan,408);
+        memset(b+444,0,NOTE_BODY-444);
+        return 4;
+    }
     memset(b+36,0,NOTE_BODY-36);
     const trig_report *r=snapshot;
     if(!r || !r->enabled || !r->sync || !r->rpm || r->fault!=TR_OK)return 3;
@@ -127,7 +140,7 @@ static int cylinder_query(uint8_t *b){
 static int access_request(uint8_t *b) {
     if(!journal(policy,0,2)) { unlocked=0; return 0; }
     int active=policy[24];
-    if(!memcmp(b,"TNCYGET1",8))return active && !unlocked?0:cylinder_query(b);
+    if(!memcmp(b,"TNCYGET1",8) || !memcmp(b,"TNSCGET1",8))return active && !unlocked?0:cylinder_query(b);
     if(!memcmp(b,"TNTDGET1",8) || !memcmp(b,"TNTDPUT1",8)){
         if(active && !unlocked) return 0;
         int write=b[4]=='P';
@@ -194,7 +207,7 @@ int note_feed(uint8_t b,uint32_t now,const uint8_t *uid,uint8_t *out) {
     if(memcmp(body+8,uid,12) || get_be(body+NOTE_BODY)!=image_crc(body,NOTE_BODY)) return -1;
     int ok=access_request(body);
     if(!ok) memset(body+20,0,NOTE_BODY-20);
-    memcpy(body,ok==3?"TNCYLIN1":ok==2?"TNPOLI01":ok?"TNNOTE01":"TNERROR1",8);
+    memcpy(body,ok==4?"TNSCLIN1":ok==3?"TNCYLIN1":ok==2?"TNPOLI01":ok?"TNNOTE01":"TNERROR1",8);
     uint32_t crc=image_crc(body,NOTE_BODY);
     for(unsigned i=0;i<4;i++) body[NOTE_BODY+i]=(uint8_t)(crc>>(24-8*i));
     memcpy(out,packet,NOTE_PACKET);

@@ -221,7 +221,21 @@ def tdc_status(port,offset,flip):
     return dict(last_edge_deg_ATDC=angle/10,reference_deg=raw/10,
                 span_deg=data[8]*360,rpm=rpm,primary=edges,secondary=homes)
 
-def cylinder_status(port,uid,record,order,stroke,angles=None):
+def schedule_payload(cfg):
+    x,y=cfg["rpm_axis"],cfg["map_axis_pa"]
+    for axis in (x,y):
+        if not 1<=len(axis)<=8 or sorted(set(axis))!=axis or axis[0]<0:
+            raise ValueError("Invalid preview axis")
+    values=x+y
+    for name in ("ve_milli","lambda_milli","advance_cdeg"):
+        if len(cfg[name])!=len(x)*len(y):raise ValueError("Invalid map size")
+        values+=cfg[name]
+    fields=("displacement_cc","map_pa","iat_kelvin","stoich_milli","flow_cc_min",
+            "density_mg_ml","dead_us","dwell_us","injection_btdc_cdeg")
+    return struct.pack(">9I4B",*(cfg[k] for k in fields),
+                       ("start","center","end").index(cfg["reference"]),len(x),len(y),0)+struct.pack(">%di"%len(values),*values)
+
+def cylinder_status(port,uid,record,order,stroke,angles=None,preview=None):
     if stroke not in (2,4) or not 1<=len(order)<=12 or order[0]!=1 or sorted(order)!=list(range(1,len(order)+1)):
         raise ValueError("Invalid firing order or stroke")
     if angles is not None and (len(angles)!=len(order) or angles[0]!=0 or sorted(set(angles))!=angles or angles[-1]>=stroke*18000):
@@ -229,13 +243,24 @@ def cylinder_status(port,uid,record,order,stroke,angles=None):
     serial=bytes.fromhex(uid)
     cmd=b"TNCYGET1"+serial+bytes(4)+record+bytes([int(stroke==2),len(order),int(angles is not None)])+bytes(order).ljust(12,bytes(1))
     if angles is not None: cmd+=struct.pack(">"+str(len(order))+"I",*angles)
+    if preview is not None:
+        cmd=b"TNSCGET1"+cmd[8:].ljust(92,bytes(1))+schedule_payload(preview)
     port.write(frame(cmd.ljust(2056,bytes(1))))
     packet=port.read(2062)
-    if len(packet)!=2062 or frame(packet[2:-4])!=packet or packet[2:22]!=b"TNCYLIN1"+serial or packet[26:38]!=record:
+    if len(packet)!=2062 or frame(packet[2:-4])!=packet or packet[2:22]!=(b"TNSCLIN1" if preview is not None else b"TNCYLIN1")+serial or packet[26:38]!=record:
         raise ValueError("Cylinder reference unavailable")
     state,last,nxt=packet[38:41]
     if state==0:return "No synchronized edge"
     if state==1:return "720 degree phase required"
+    if preview is not None:
+        if state!=2 or last!=4*len(order):raise ValueError("Invalid preview")
+        period,pulse,dwell,rpm,pos=struct.unpack_from(">5I",packet,42)
+        events=[]
+        for i in range(last):
+            us,cyl,kind=struct.unpack_from(">IBB",packet,62+i*8)
+            if cyl not in order or kind>3:raise ValueError("Invalid event")
+            events.append((us,cyl,("injector_open","injector_close","dwell_start","spark")[kind]))
+        return dict(period_us=period,pulse_us=pulse,dwell_us=dwell,rpm=rpm,position_cdeg=pos,events=events)
     if state!=2 or last not in order or nxt not in order:raise ValueError("Invalid cylinder reply")
     angle,since,until,rpm=struct.unpack_from(">4I",packet,42)
     return dict(last_edge_deg=angle/100,previous_tdc=last,deg_since=since/100,next_tdc=nxt,deg_until=until/100,rpm=rpm)
@@ -297,7 +322,14 @@ if __name__ == "__main__":
     parser.add_argument("--firing-order",type=int,nargs="+")
     parser.add_argument("--stroke",type=int,choices=(2,4))
     parser.add_argument("--tdc-cdeg",type=int,nargs="+")
+    parser.add_argument("--schedule-json",help="Passive cycle preview with explicit simulated inputs")
     args = parser.parse_args()
+    preview=None
+    if args.schedule_json:
+        import json
+        if not args.firing_order:parser.error("--schedule-json requires --firing-order")
+        with open(args.schedule_json,encoding="utf8") as f:preview=json.load(f)
+        schedule_payload(preview)
     if args.firing_order or args.stroke or args.tdc_cdeg:
         if not (args.firing_order and args.stroke and args.use_saved_tdc):
             parser.error("Cylinder diagnostics require --use-saved-tdc, --stroke and --firing-order")
@@ -404,6 +436,7 @@ if __name__ == "__main__":
             print("Snapshot ms, raw ADC counts, logic levels and barometer:", read_inputs(device))
         if tuple(map(int, version.split("."))) >= (0,1,9):
             print("Calibrated snapshot:", read_calibration(device))
+        if preview is not None and tuple(map(int,version.split(".")))<(0,1,37):parser.error("Requires firmware 0.1.37")
         if args.firing_order and tuple(map(int,version.split(".")))<(0,1,35):parser.error("Requires firmware 0.1.35")
         if tuple(map(int, version.split("."))) >= (0,1,10):
             import time
@@ -425,5 +458,5 @@ if __name__ == "__main__":
                 print(trigger_status(device, args))
                 if args.first_tooth_btdc is not None:
                     print(tdc_status(device,args.first_tooth_btdc,args.flip_cycle))
-                    if args.firing_order:print(cylinder_status(device,uid,record,args.firing_order,args.stroke,args.tdc_cdeg))
+                    if args.firing_order:print(cylinder_status(device,uid,record,args.firing_order,args.stroke,args.tdc_cdeg,preview))
         print("Uptime ms: %d  Queries: %d  CRC errors: %d" % counters)
