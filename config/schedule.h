@@ -12,3 +12,9 @@ void maps_discard(void);
 bool maps_block(const uint8_t *);
 
 bool maps_restore(const uint8_t *const pages[3],uint8_t *token);
+
+// Main loop only. Never feed preview, USB or synthetic timer results.
+enum { AT_SENSOR_OK=1, AT_RUNNING=2, AT_CUT=4, AT_ACCEL=8, AT_WARM=16 };
+void autotune_feedback(uint32_t ms,uint32_t pa,uint32_t lambda_milli,
+                       uint32_t correction_milli,unsigned flags);
+void autotune_report(uint8_t *out,const trig_report *r,bool diagnostic);

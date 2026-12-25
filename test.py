@@ -14,7 +14,7 @@ def feed(data):
             replies.append(response.raw)
     return replies
 request=frame(b"TUNUINO?")
-body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,48])+b'TN01'+uid
+body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,49])+b'TN01'+uid
 expected=frame(body)
 for i in range(len(request)):
     bad=bytearray(request)
@@ -48,7 +48,7 @@ for i in range(len(stat)):
     bad=bytearray(stat)
     bad[i]^=1
     assert not feed(bad)
-assert inspect_board(BenchPort())==("0.1.48",uid.hex().upper(),(0,3,4))
+assert inspect_board(BenchPort())==("0.1.49",uid.hex().upper(),(0,3,4))
 assert feed(info+request)==[frame(b"TNINFO01"+bytes(6)+bytes([15])+bytes(5)+uid),expected]
 print("PASS: TNSTAT01 counters, damaged frames, UID and bench client")
 
@@ -593,3 +593,23 @@ stored={k:v for k,v in cfg.items() if k not in ('rpm_axis','map_axis_pa','ve_mil
 stored['stored_maps']=True
 assert cylinder_status(CylinderPort(),uid.hex(),cal(900),[1,3,4,2],4,None,stored)==plan
 print("PASS: stored maps, schedule reload, idle, stale, limits, interrupted commit, sector rotation, companion settings")
+
+def auto_report():
+    result,out=exchange(frame((b"TNATGET1"+uid).ljust(2056,bytes(1))))
+    assert result==2 and frame(out.raw[2:-4])==out.raw and out.raw[2:10]==b'TNATLIN1'
+    return struct.unpack_from(">11I",out.raw,22)
+notes.schedule_sample(None,500)
+assert auto_report()[1]==2
+for flags,reason in [(19,0),(23,5),(27,6),(3,4),(18,2)]:
+    notes.autotune_feedback(490,80000,1050,1000,flags)
+    sample_at=auto_report()
+    assert sample_at[1]==reason,sample_at
+    if not reason:assert sample_at==(490,0,1000,80000,1050,1000,1000,8,2,1000,zlib.crc32(planes[0][:1768]))
+notes.autotune_feedback(249,80000,1050,1000,19)
+assert auto_report()[1]==2
+notes.autotune_feedback(490,80000,1050,1000,19)
+notes.fake_edge(4500,0,0)
+assert auto_report()[1]==3
+notes.note_reset()
+assert auto_report()[1]==2
+print("PASS: AutoTune USB, target lookup, VE CRC, missing sensor, cut, acceleration, cold, stale, sync loss, disconnect")

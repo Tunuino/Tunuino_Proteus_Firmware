@@ -32,8 +32,10 @@ enum { TUNE_SIDE=20, WORDS=3*(2+2*TUNE_SIDE+TUNE_SIDE*TUNE_SIDE) };
 static int32_t bank[WORDS];
 static calibration_map surfaces[3];
 static uint32_t expected,received,checksum;
-static bool ready;
-void maps_discard(void){expected=received=checksum=0;ready=false;}
+static bool ready,stored;
+static uint32_t ve_crc;
+static struct {uint32_t ms,pa,lambda,correction,flags;} feedback;
+void maps_discard(void){expected=received=checksum=0;ready=stored=false;feedback.flags=0;}
 static bool validate_bank(void){
     unsigned at=0;
     for(unsigned t=0;t<3;t++){
@@ -73,12 +75,13 @@ bool maps_restore(const uint8_t *const pages[3],uint8_t *token){
         unsigned nx=read32(p),ny=read32(p+4);
         if(!nx || nx>TUNE_SIDE || !ny || ny>TUNE_SIDE)return false;
         unsigned n=4*(2+nx+ny+nx*ny);
+        if(!t)ve_crc=image_crc(p,n);
         memcpy((uint8_t*)bank+expected,p,n);expected+=n;
     }
     checksum=image_crc((const uint8_t*)bank,expected);
     for(unsigned i=0;i<expected/4;i++)bank[i]=(int32_t)read32((uint8_t*)bank+4*i);
     if(!validate_bank())return false;
-    ready=true;received=expected;write32(token,checksum);
+    stored=ready=true;received=expected;write32(token,checksum);
     return true;
 }
 static bool table_value(const uint8_t **src,calibration_map *m,int32_t *values,
@@ -186,4 +189,44 @@ bool schedule_resolve(uint8_t *p){
     write32(p+4,pa);write32(p+8,(mk+500)/1000);
     write32(p+24,dead);write32(p+28,dwell);
     return true;
+}
+
+void autotune_feedback(uint32_t ms,uint32_t pa,uint32_t lambda_milli,
+                       uint32_t correction_milli,unsigned flags){
+    feedback.ms=ms;feedback.pa=pa;feedback.lambda=lambda_milli;
+    feedback.correction=correction_milli;feedback.flags=flags;
+}
+static unsigned nearest_index(const int32_t *axis,unsigned size,int32_t value){
+    unsigned i=0;
+    while(i+1<size && (int64_t)value*2>(int64_t)axis[i]+axis[i+1])i++;
+    return i;
+}
+void autotune_report(uint8_t *out,const trig_report *r,bool diagnostic){
+    memset(out,0,44);
+    write32(out,feedback.ms);
+    unsigned flags=feedback.flags;
+    unsigned status=0;
+    if(diagnostic)status=1;
+    else if(!(flags&AT_SENSOR_OK) || sample_now-feedback.ms>250 ||
+            !feedback.pa || feedback.pa>2000000 || feedback.lambda<500 || feedback.lambda>1500)status=2;
+    else if(!r || !r->enabled || !r->sync || !r->phase || r->fault!=TR_OK || r->rpm<600 || r->rpm>30000)status=3;
+    else if(!(flags&AT_RUNNING) || !(flags&AT_WARM))status=4;
+    else if(flags&AT_CUT)status=5;
+    else if(flags&AT_ACCEL)status=6;
+    else if(!ready || !stored)status=7;
+    else if(feedback.correction<700 || feedback.correction>1300)status=8;
+    if(status){write32(out+4,status);return;}
+    int32_t rpm=r->rpm,pa=feedback.pa,target;
+    for(unsigned i=0;i<2;i++){
+        calibration_map *m=surfaces+i;
+        if(rpm<m->x[0] || rpm>m->x[m->nx-1] || pa<m->y[0] || pa>m->y[m->ny-1]){
+            write32(out+4,9);return;
+        }
+    }
+    if(!map_lookup(surfaces+1,rpm,pa,&target) || target<500 || target>1500){write32(out+4,7);return;}
+    calibration_map *m=surfaces;
+    unsigned x=nearest_index(m->x,m->nx,rpm),y=nearest_index(m->y,m->ny,pa);
+    write32(out+8,rpm);write32(out+12,pa);write32(out+16,feedback.lambda);
+    write32(out+20,target);write32(out+24,feedback.correction);
+    write32(out+28,y);write32(out+32,x);write32(out+36,m->values[y*m->nx+x]);write32(out+40,ve_crc);
 }

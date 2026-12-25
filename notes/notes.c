@@ -231,12 +231,19 @@ static int cylinder_query(uint8_t *b){
 static int access_request(uint8_t *b) {
     if(!journal(policy,0,2)) { unlocked=0; return 0; }
     int active=policy[24];
+    if(!memcmp(b,"TNATGET1",8)){
+        if(active && !unlocked)return 0;
+        memset(b+20,0,NOTE_BODY-20);
+        autotune_report(b+20,snapshot,timed_busy());
+        return 11;
+    }
     if(!memcmp(b,"TNTMGET1",8)||!memcmp(b,"TNTMPUT1",8)){
         unsigned id=b[24],put=b[4]=='P';
         if(id>2 || (active && !unlocked))return 0;
         memmove(b+24,b+25,TEXT_SIZE-1);b[NOTE_BODY-1]=0;
         if(put && (!tdc_idle() || timed_busy() || !map_valid(b+24,id)))return 0;
         if(!journal(b,(put?10:13)+id,4))return 0;
+        if(put)maps_discard();
         memmove(b+25,b+24,TEXT_SIZE-1);b[24]=id;
         return 10;
     }
@@ -371,7 +378,7 @@ int note_feed(uint8_t b,uint32_t now,const uint8_t *uid,uint8_t *out) {
     if(memcmp(body+8,uid,12) || get_be(body+NOTE_BODY)!=image_crc(body,NOTE_BODY)) return -1;
     int ok=access_request(body);
     if(!ok) memset(body+20,0,NOTE_BODY-20);
-    memcpy(body,ok==10?"TNTMLIN1":ok==9?"TNMAPOK1":ok==8?"TNALLIN1":ok==7?"TNOMLIN1":ok==6?"TNOCLIN1":ok==5?"TNOUTMAP":ok==4?"TNSCLIN1":ok==3?"TNCYLIN1":ok==2?"TNPOLI01":ok?"TNNOTE01":"TNERROR1",8);
+    memcpy(body,ok==11?"TNATLIN1":ok==10?"TNTMLIN1":ok==9?"TNMAPOK1":ok==8?"TNALLIN1":ok==7?"TNOMLIN1":ok==6?"TNOCLIN1":ok==5?"TNOUTMAP":ok==4?"TNSCLIN1":ok==3?"TNCYLIN1":ok==2?"TNPOLI01":ok?"TNNOTE01":"TNERROR1",8);
     uint32_t crc=image_crc(body,NOTE_BODY);
     for(unsigned i=0;i<4;i++) body[NOTE_BODY+i]=(uint8_t)(crc>>(24-8*i));
     memcpy(out,packet,NOTE_PACKET);
