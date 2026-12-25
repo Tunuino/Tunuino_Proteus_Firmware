@@ -48,7 +48,67 @@ static void recovery_summary(void){
     printf("PASS: recovery keys");
     for(unsigned i=0;i<256;i++)if(covered[i])printf(" %u:%u",i,covered[i]);
     puts("");
-    assert(coverage>40);
+    // F11 order, stable IDs. 252/253/254 are generic fixture families.
+    static const unsigned routes[][6]={
+        {254},
+        {253},
+        {140},
+        {252,129,130,131,125,134},
+        {128},
+        {124},
+        {187},
+        {166},
+        {6},
+        {171,186},
+        {39,65},
+        {144},
+        {162},
+        {46},
+        {46,139},
+        {139},
+        {168},
+        {37},
+        {143},
+        {154,178},
+        {145,174},
+        {3},
+        {150},
+        {138},
+        {155,179},
+        {121},
+        {136},
+        {142,183},
+        {158,180},
+        {159,181},
+        {160,182},
+        {142,184},
+        {188},
+        {156,185},
+        {161,176},
+        {157,177},
+        {189},
+        {112},
+        {149},
+        {135},
+        {151},
+        {26},
+        {111},
+        {110},
+        {36},
+        {152},
+        {12},
+        {23},
+        {95},
+        {165,175},
+        {190},
+        {191},
+        {137},
+        {122,123}
+    };
+    _Static_assert(sizeof(routes)/sizeof(routes[0])==54,"F11 groups");
+    for(unsigned i=0;i<54;i++)for(unsigned j=0;j<6 && routes[i][j];j++)
+        assert(covered[routes[i][j]]);
+    puts("PASS: 54 F11 groups recovered after timeout, overflow and burst");
 }
 #define trigger_setup begin_trace
 #define trigger_sample trace_event

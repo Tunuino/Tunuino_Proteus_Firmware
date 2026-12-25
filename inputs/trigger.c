@@ -647,8 +647,6 @@ static void compression_input(decoder *d,uint32_t now,bool home){
     }
 }
 
-// Position of the most recent matched edge. Zero is the reference preceding
-// Home when a separate single Home pulse establishes the cycle.
 // Same-input debounce only. Different channels may legitimately be close.
 static bool accept_input(decoder *d,uint32_t now,unsigned channel){
     unsigned bit=1u<<channel;
@@ -669,8 +667,7 @@ void trigger_sample(decoder *d,uint32_t now,bool home,bool falling) {
     if(!d->report.enabled || (home && !d->cfg.home))return;
     if(!d->report.monitor && !(d->cfg.missing==255 && (d->cfg.teeth==124 || d->cfg.teeth==134))
        && !accept_input(d,now,home))return;
-    if(d->report.enabled && (!home || d->cfg.home) &&
-       !(trigger_edges(d->cfg,home)&(falling?2u:1u))){
+    if(!(trigger_edges(d->cfg,home)&(falling?2u:1u))){
         trigger_drop(d,home?TR_HOME:TR_INTERVAL);return;
     }
     if(d->cfg.missing==255 && d->cfg.teeth==140){

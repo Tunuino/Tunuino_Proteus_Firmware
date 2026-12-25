@@ -77,7 +77,9 @@ bool capture_configure(trig_settings cfg) {
 }
 const trig_report *capture_poll(void) {
     if(!mask) return &dec.report;
-    for(unsigned i=0;i<128 && tail!=head && !fault;i++) {
+    unsigned consumed=0;
+    while(consumed<128 && tail!=head && !fault) {
+        consumed++;
         __DMB();
         uint32_t t=queue[tail].at;
         bool cam=queue[tail].cam,home=queue[tail].home,falling=queue[tail].falling;
@@ -90,7 +92,8 @@ const trig_report *capture_poll(void) {
     __disable_irq();
     uint32_t now=TIM2->CNT;
     unsigned reason=fault;
-    if(!reason && tail!=head)reason=TR_OVERFLOW;
+    bool pending=tail!=head;
+    if(!reason && pending && consumed==128)reason=TR_OVERFLOW;
     if(reason){
         tail=head;
         fault=0;
@@ -99,7 +102,7 @@ const trig_report *capture_poll(void) {
     }
     __set_PRIMASK(saved);
     if(reason)trigger_drop(&dec,reason);
-    else trigger_tick(&dec,now);
+    else if(!pending)trigger_tick(&dec,now);
     return &dec.report;
 }
 
