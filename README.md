@@ -1,9 +1,9 @@
-# Tunuino Proteus 0.7 — USB bench bootloader v1 and firmware 0.1.28
+# Tunuino Proteus 0.7 — USB bench bootloader v1 and firmware 0.1.29
 
 Bench development only, STM32F427ZG and 8 MHz HSE. No engine control. Use an isolated board without loads. This changes the flash layout. Never install on a running vehicle. A verified full backup and independent ROM DFU recovery are prerequisites. Hardware testing is pending.
 
 * First installation: only Proteus-F427-v07-first-install.hex combines loader and application. The two ELF and raw component files are for debugging. Do not write app.bin at flash base.
-* Updates: Tunuino-Proteus-0.1.28.firmware is a Tunuino-specific container, incompatible with MaxxECU files.
+* Updates: Tunuino-Proteus-0.1.29.firmware is a Tunuino-specific container, incompatible with MaxxECU files.
 * Sectors 0–1 hold the loader (32 KiB). Sectors 2–4 hold a 512-byte header and up to 97792 bytes of application. The USB loader has no erase operations beyond sector 4. The first-install programmer must avoid mass erase. This does not certify existing calibrations for use with this firmware.
 * The application returns its UID and version via TUNUINO? on CAFE:4001. A framed TUNUINO:BOOT request resets into CAFE:4002 via a one-shot RAM flag. No valid image also selects the loader. USB IDs are for bench use only.
 * In boot mode, send ASCII TNINFO000001 to identify. TNUPDATE followed by little-endian uint32 package size requests staging. Wait for SEND then transfer the package. Wait for READY. Only TNCOMMIT followed by the four CRC bytes from offset 20 initiates programming. Idle timeout before commit is 10 seconds. Success resets the board. Recheck identity after reconnect. CRC32 detects corruption, not authenticity. Use only locally trusted images on an isolated USB connection.
@@ -174,3 +174,6 @@ TNTR 154 Jeep YJ uses VR rising, two groups of four edges per turn (MTune logger
 
 ## 0.1.28 Passive relative phase diagnostics
 174 Lotus 6+1 and 175 GSX1400 8+1 expect one Home rising edge per 720 crank degrees. Lotus single Home is documented; GSX cadence is a hypothesis from a short scope capture. 176 VQ30DE pairs 3+1 with rusEFI 60 (21 pulses). 177 VQ35DE pairs rusEFI 58 with 59 (six pulses), not verified for VR38DETT. Require two complete markers at the same crank slot, reject missing or malformed trains. No VVT tracking, cylinder identification, TDC calibration or actuator scheduling. Synthetic tests only. Original primary-only IDs remain available.
+
+## 0.1.29 Relative phase candidates
+178 Jeep YJ uses the existing estimated crank geometry on VR1/VR2 and one falling digital Home per 720 degrees (D1-D6). 179 OM501 expects 12+1 cam with estimated 20/40 degree split from MTune scope 1721. 180/181 Mitsubishi 4/2 use both edges of rusEFI 34 on Home; only the primary is inverted for 181. 182 6G72 uses rusEFI 79 as a candidate, not an exact match to the MTune scope. These diagnostics require two matching markers. No absolute phase, cylinder identification, TDC calibration or output scheduling. Synthetic tests only.

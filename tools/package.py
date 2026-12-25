@@ -9,7 +9,7 @@ for data,start in [(boot,0x08000000),(app,0x08008200)]:
     assert v[0]==0x2002fff0
     for i in [1,15,83]:
         assert v[i]&1 and start+428<=v[i]<start+len(data) and v[i]!=v[2]
-header=struct.pack('<8s5I',b'TNF42707',1,0x08008200,len(app),zlib.crc32(app),0x00011c)
+header=struct.pack('<8s5I',b'TNF42707',1,0x08008200,len(app),zlib.crc32(app),0x00011d)
 header+=struct.pack('<I',zlib.crc32(header))
 package=header.ljust(512,b'\xff')+app
 validate=ctypes.CDLL('./package.so').image_valid
@@ -32,6 +32,6 @@ for n in range(0,len(package),512):
     assert not validate(partial,len(partial))
 assert not validate(b'\xff'*4+package[4:],len(package))
 print('PASS: targets, interrupted writes, corruption, vectors, sizes and checksums')
-(out/'Tunuino-Proteus-0.1.28.firmware').write_bytes(package)
+(out/'Tunuino-Proteus-0.1.29.firmware').write_bytes(package)
 combined=boot.ljust(32768,b'\xff')+package
 (out/'Proteus-F427-v07-first-install.bin').write_bytes(combined)

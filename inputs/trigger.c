@@ -12,6 +12,11 @@ static const wheel profiles[]={
 #include "wheels.inc"
 };
 static const wheel *profile(unsigned id) {
+    if(id==178) id=154;
+    if(id==179) id=155;
+    if(id==180) id=158;
+    if(id==181) id=159;
+    if(id==182) id=160;
     if(id==174) id=145;
     if(id==175) id=165;
     if(id==176) id=161;
@@ -116,7 +121,9 @@ static void patterned(decoder *d,const wheel *w,uint32_t dt,unsigned kind) {
 // Independent cam train. Match its intervals against the measured crank period.
 // Only the endpoint of a complete train is a Home marker. Existing Home logic
 // still requires a second marker at exactly the same tooth after 720 degrees.
-static bool cam_marker(decoder *d,const wheel *crank,uint32_t now){
+static bool cam_marker(decoder *d,const wheel *crank,uint32_t now,bool falling){
+    static const step omSteps[]={{200,0},{400,0},{600,0},{600,0},{600,0},{600,0},{600,0},{600,0},{600,0},{600,0},{600,0},{600,0},{600,0}};
+    static const wheel omCam={13,7200,0,1,0,1,omSteps};
     static const step krSteps[]={{1800,0},{600,0},{2400,0},{2400,0}};
     static const wheel krCam={4,7200,0,1,0,1,krSteps};
     const wheel *cam;
@@ -126,6 +133,9 @@ static bool cam_marker(decoder *d,const wheel *crank,uint32_t now){
         case 138: case 150: cam=profile(43);break;
         case 176: cam=profile(60);break;
         case 177: cam=profile(59);break;
+        case 179: cam=&omCam;break;
+        case 180: case 181: cam=profile(34);break;
+        case 182: cam=profile(79);break;
         default: cam=profile(67);break;
     }
     if(!d->cam_started){
@@ -137,10 +147,10 @@ static bool cam_marker(decoder *d,const wheel *crank,uint32_t now){
     // Start the VQ30 train at its unique long interval, not a repeated 18 degree gap.
     unsigned first=d->cfg.teeth==176?9:0;
     unsigned i=(first+d->cam_matches)%cam->count;
-    if(!fits(d,cam,i,elapsed,0,period)){
+    if(!fits(d,cam,i,elapsed,falling?2u:0u,period)){
         if(d->home_seen){trigger_drop(d,TR_HOME);return false;}
         // The first three K-series gaps are identical. Keep a matching prefix.
-        d->cam_matches=fits(d,cam,first,elapsed,0,period)?1:0;
+        d->cam_matches=fits(d,cam,first,elapsed,falling?2u:0u,period)?1:0;
         return false;
     }
     if(++d->cam_matches<cam->count)return false;
@@ -158,9 +168,10 @@ static void pattern_input(decoder *d,const wheel *w,uint32_t now,bool home,bool 
     }
     if(home && !w->dual) {
         if(!d->candidate) return;
-        if(d->cfg.teeth==176 || d->cfg.teeth==177 || d->cfg.teeth==166 || d->cfg.teeth==168 || d->cfg.teeth==138 || d->cfg.teeth==139 || d->cfg.teeth==143 || d->cfg.teeth==150){
+        if(d->cfg.teeth==178 && !falling){trigger_drop(d,TR_HOME);return;}
+        if((d->cfg.teeth>=179 && d->cfg.teeth<=182) || d->cfg.teeth==176 || d->cfg.teeth==177 || d->cfg.teeth==166 || d->cfg.teeth==168 || d->cfg.teeth==138 || d->cfg.teeth==139 || d->cfg.teeth==143 || d->cfg.teeth==150){
             if(now-d->last<20){trigger_drop(d,TR_AMBIGUOUS);return;}
-            if(!cam_marker(d,w,now))return;
+            if(!cam_marker(d,w,now,falling))return;
         }
         if(now-d->last<20 || (d->home_seen && d->home_slots!=home_count(w))){
             trigger_drop(d,TR_HOME);return;
@@ -228,14 +239,15 @@ bool trigger_setup(decoder *d,trig_settings cfg) {
         d->report.fault=TR_CONFIG;return false;
     }
     if(cfg.missing==255){
-        if((cfg.teeth==154 && cfg.crank!=VR1 && cfg.crank!=VR2) ||
+        if((cfg.teeth==178 && (cfg.home>D6 || (cfg.crank!=VR1 && cfg.crank!=VR2))) ||
+           (cfg.teeth==154 && cfg.crank!=VR1 && cfg.crank!=VR2) ||
            ((cfg.teeth==171 || cfg.teeth==167 || cfg.teeth==156 || cfg.teeth==157) && cfg.home)){
             d->report.fault=TR_CONFIG;return false;
         }
         if(cfg.teeth==149 && (!cfg.home || (cfg.crank!=VR1 && cfg.crank!=VR2))){
             d->report.fault=TR_CONFIG;return false;
         }
-        bool paired=cfg.teeth>=174 && cfg.teeth<=177;
+        bool paired=cfg.teeth>=174 && cfg.teeth<=182;
         if((paired || cfg.teeth==166 || cfg.teeth==168 || cfg.teeth==162 || cfg.teeth==138 || cfg.teeth==139 || cfg.teeth==143 || (cfg.teeth>=150 && cfg.teeth<=152)) && !cfg.home){
             d->report.fault=TR_CONFIG;return false;
         }
@@ -614,7 +626,7 @@ void trigger_sample(decoder *d,uint32_t now,bool home,bool falling) {
     unsigned pos=0;
     if(d->cfg.missing==255){
         const wheel *w=profile(d->cfg.teeth);
-        if((w->optional || (d->cfg.teeth>=174 && d->cfg.teeth<=177)) && r->phase)
+        if((w->optional || (d->cfg.teeth>=174 && d->cfg.teeth<=182)) && r->phase)
             pos=((d->home_slots+d->home_offset)/w->count)*w->cycle;
         for(unsigned i=0;i<r->tooth;i++) pos+=span(d,w,i);
     }else{

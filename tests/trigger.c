@@ -696,7 +696,56 @@ static void relative_phase(void){
     }
     puts("PASS: Lotus GSX VQ30 VQ35 phase, dropout, re-lock and angle halves");
 }
+static void phase_edges(void){
+    static const unsigned yj[]={0,230,460,690};
+    static const unsigned om[]={0,200,600,1200,1800,2400,3000,3600,4200,4800,5400,6000,6600};
+    static const unsigned m42[]={0,1800,3600,4500};
+    static const unsigned v6[]={0,1050,1650,2250,3550,4150,5250,5850};
+    for(unsigned id=178;id<=182;id++){
+        trig_settings cfg={.crank=id==178?VR1:D1,.teeth=id,.missing=255};
+        decoder d;
+        assert(!trigger_setup(&d,cfg));
+        if(id==178){cfg.home=VR2;assert(!trigger_setup(&d,cfg));}
+        cfg.home=D2;
+        unsigned n=id==178?1:id==179?13:id==182?8:4;
+        const unsigned *cam=id==178?yj:id==179?om:id==182?v6:m42;
+        for(unsigned shift=13;shift<500;shift+=100)for(unsigned fault=0;fault<3;fault++){
+            assert(trigger_setup(&d,cfg));
+            uint32_t t=UINT_MAX-15000;
+            for(unsigned lap=0;lap<12;lap++){
+                unsigned first=0;
+                for(unsigned a=0;a<7200;a++){
+                    unsigned p=a%(id==182?1200:1800);
+                    bool edge=id==178?(p==0 || p==230 || p==460 || p==690):
+                        id==179?(a%100==0 || a%3600==3550):(p==0 || p==(id==182?500:800));
+                    if(edge){
+                        trigger_sample(&d,t,false,id>=180 && ((p!=0)^(id==181)));
+                        if(lap==5 && !fault){
+                            assert(d.report.phase && d.report.rpm==1667);
+                            if(a==0)first=d.report.angle10;
+                            if(a==3600)assert(d.report.angle10==(first+3600)%7200);
+                        }
+                    }
+                    if(lap!=6 && lap!=7)for(unsigned j=0;j<n;j++){
+                        if(a!=(cam[j]+shift)%7200)continue;
+                        if(lap<5 && fault==1 && !j)continue;
+                        bool fall=id==178 || (id>=180 && j%2);
+                        if(lap<5 && fault==2 && !j)fall=!fall;
+                        trigger_sample(&d,t,true,fall);
+                    }
+                    if(lap==0 || (lap<5 && fault))assert(!d.report.phase);
+                    t+=10;
+                }
+                if(lap==7)assert(!d.report.phase);
+            }
+            assert(d.report.phase && d.report.sync);
+            trigger_tick(&d,t+600000);assert(!d.report.phase && !d.report.rpm);
+        }
+    }
+    puts("PASS: YJ OM501 M42 M42-inverted 6G72 phase edges, loss, re-lock");
+}
 int main(void) {
+    phase_edges();
     relative_phase();
     primary_candidates();
     kr_dsm_yh6();
