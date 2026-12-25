@@ -735,6 +735,7 @@ for both in (False,True):
     notes.note_reset()
     notes.legacy_config(0,0)
     if both:notes.legacy_config(1,2)
+    notes.wb_boot()
     notes.tdc_select(key)
     assert tdc_io()==(0,bytes(12))
     assert tm(0)==(0,bytes(2031))
