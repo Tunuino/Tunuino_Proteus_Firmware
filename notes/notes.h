@@ -19,3 +19,6 @@ void tdc_select(const uint8_t *key);
 int tdc_saved(unsigned *offset,unsigned *flip);
 
 int tdc_idle(void);
+
+#include "../inputs/trigger.h"
+void tdc_snapshot(const trig_report *report);

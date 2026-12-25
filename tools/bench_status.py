@@ -221,6 +221,25 @@ def tdc_status(port,offset,flip):
     return dict(last_edge_deg_ATDC=angle/10,reference_deg=raw/10,
                 span_deg=data[8]*360,rpm=rpm,primary=edges,secondary=homes)
 
+def cylinder_status(port,uid,record,order,stroke,angles=None):
+    if stroke not in (2,4) or not 1<=len(order)<=12 or order[0]!=1 or sorted(order)!=list(range(1,len(order)+1)):
+        raise ValueError("Invalid firing order or stroke")
+    if angles is not None and (len(angles)!=len(order) or angles[0]!=0 or sorted(set(angles))!=angles or angles[-1]>=stroke*18000):
+        raise ValueError("Invalid manual TDC angles in centidegrees")
+    serial=bytes.fromhex(uid)
+    cmd=b"TNCYGET1"+serial+bytes(4)+record+bytes([int(stroke==2),len(order),int(angles is not None)])+bytes(order).ljust(12,bytes(1))
+    if angles is not None: cmd+=struct.pack(">"+str(len(order))+"I",*angles)
+    port.write(frame(cmd.ljust(2056,bytes(1))))
+    packet=port.read(2062)
+    if len(packet)!=2062 or frame(packet[2:-4])!=packet or packet[2:22]!=b"TNCYLIN1"+serial or packet[26:38]!=record:
+        raise ValueError("Cylinder reference unavailable")
+    state,last,nxt=packet[38:41]
+    if state==0:return "No synchronized edge"
+    if state==1:return "720 degree phase required"
+    if state!=2 or last not in order or nxt not in order:raise ValueError("Invalid cylinder reply")
+    angle,since,until,rpm=struct.unpack_from(">4I",packet,42)
+    return dict(last_edge_deg=angle/100,previous_tdc=last,deg_since=since/100,next_tdc=nxt,deg_until=until/100,rpm=rpm)
+
 def calibration(port,uid,revision=0,value=None):
     command=b"TNTDGET1" if value is None else b"TNTDPUT1"
     serial=bytes.fromhex(uid)
@@ -275,7 +294,14 @@ if __name__ == "__main__":
     parser.add_argument("--gap-separation",type=int)
     parser.add_argument("--cam-teeth",type=int)
     parser.add_argument("--home-gaps",type=int,nargs="+")
+    parser.add_argument("--firing-order",type=int,nargs="+")
+    parser.add_argument("--stroke",type=int,choices=(2,4))
+    parser.add_argument("--tdc-cdeg",type=int,nargs="+")
     args = parser.parse_args()
+    if args.firing_order or args.stroke or args.tdc_cdeg:
+        if not (args.firing_order and args.stroke and args.use_saved_tdc):
+            parser.error("Cylinder diagnostics require --use-saved-tdc, --stroke and --firing-order")
+
     if args.save_tdc and args.first_tooth_btdc is None:
         parser.error("--save-tdc requires --first-tooth-btdc")
     if args.use_saved_tdc and args.first_tooth_btdc is not None:
@@ -378,6 +404,7 @@ if __name__ == "__main__":
             print("Snapshot ms, raw ADC counts, logic levels and barometer:", read_inputs(device))
         if tuple(map(int, version.split("."))) >= (0,1,9):
             print("Calibrated snapshot:", read_calibration(device))
+        if args.firing_order and tuple(map(int,version.split(".")))<(0,1,35):parser.error("Requires firmware 0.1.35")
         if tuple(map(int, version.split("."))) >= (0,1,10):
             import time
             print(trigger_status(device, args))
@@ -398,4 +425,5 @@ if __name__ == "__main__":
                 print(trigger_status(device, args))
                 if args.first_tooth_btdc is not None:
                     print(tdc_status(device,args.first_tooth_btdc,args.flip_cycle))
+                    if args.firing_order:print(cylinder_status(device,uid,record,args.firing_order,args.stroke,args.tdc_cdeg))
         print("Uptime ms: %d  Queries: %d  CRC errors: %d" % counters)

@@ -20,3 +20,5 @@ struct engine_settings {
 // Writes the derived event angles only after all checks pass.
 enum config_result engine_angles(const struct engine_settings *s,
     int wasted_spark, uint32_t result[MAX_CYLINDERS]);
+
+enum config_result event_angles(const struct engine_settings *s,uint32_t result[MAX_CYLINDERS]);

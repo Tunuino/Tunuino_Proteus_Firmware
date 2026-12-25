@@ -171,6 +171,7 @@ int main(void) {
         tud_task();
 #ifndef LOADER
         parser.trigger=capture_poll();
+        tdc_snapshot(parser.trigger);
         inputs_poll(ticks);
         parser.inputs=inputs_latest();
         parser.sensors=sensor_latest();

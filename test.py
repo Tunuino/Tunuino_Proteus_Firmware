@@ -14,7 +14,7 @@ def feed(data):
             replies.append(response.raw)
     return replies
 request=frame(b"TUNUINO?")
-body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,34])+b'TN01'+uid
+body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,35])+b'TN01'+uid
 expected=frame(body)
 for i in range(len(request)):
     bad=bytearray(request)
@@ -48,14 +48,14 @@ for i in range(len(stat)):
     bad=bytearray(stat)
     bad[i]^=1
     assert not feed(bad)
-assert inspect_board(BenchPort())==("0.1.34",uid.hex().upper(),(0,3,4))
+assert inspect_board(BenchPort())==("0.1.35",uid.hex().upper(),(0,3,4))
 assert feed(info+request)==[frame(b"TNINFO01"+bytes(6)+bytes([15])+bytes(5)+uid),expected]
 print("PASS: TNSTAT01 counters, damaged frames, UID and bench client")
 
 import urllib.request, hmac
 for filename in ('sha256.c','sha256.h'):
     urllib.request.urlretrieve('https://raw.githubusercontent.com/B-Con/crypto-algorithms/cfbde48414baacf51fc7c74f275190881f037d32/'+filename,filename)
-subprocess.run(["cc","-Wall","-Wextra","-Werror","-fPIC","-shared","-I.","sha256.c","-Inotes","-Iboot","notes/notes.c","tests/notes.c","boot/package.c","-o","notes.so"],check=True)
+subprocess.run(["cc","-Wall","-Wextra","-Werror","-fPIC","-shared","-I.","sha256.c","-Inotes","-Iboot","notes/notes.c","config/engine.c","tests/notes.c","boot/package.c","-o","notes.so"],check=True)
 notes=c.CDLL(str(pathlib.Path("notes.so").resolve()))
 notes.setup()
 tick=0
@@ -228,6 +228,26 @@ assert tdc_io()==(1,cal(900))
 a=c.c_uint()
 b=c.c_uint()
 assert notes.tdc_saved(c.byref(a),c.byref(b)) and (a.value,b.value)==(900,1)
+from tools.bench_status import cylinder_status
+class CylinderPort:
+    def write(self,data):
+        state,reply=exchange(data)
+        assert state==2
+        self.packet=reply.raw
+    def read(self,count):return self.packet
+def cy(angle,phase=1,sync=1,order=[1,3,4,2],stroke=4,angles=None):
+    notes.fake_edge(angle,phase,sync)
+    return cylinder_status(CylinderPort(),uid.hex(),cal(900),order,stroke,angles)
+assert cy(4500)["previous_tdc"]==1 and cy(900)["previous_tdc"]==4
+assert cy(4499)["next_tdc"]==1 and cy(4499)["deg_until"]==0.1
+assert cy(0,0)=="720 degree phase required" and cy(0,1,0)=="No synchronized edge"
+assert cy(900,0,1,[1,2],2)["previous_tdc"]==1
+assert cy(0,1,1,[1,2],4,[0,27000])["previous_tdc"]==2
+for n in range(1,13):
+    order=list(range(1,n+1))
+    for j in range(n):
+        assert cy((4500+(7200*j+n-1)//n)%7200,1,1,order)["previous_tdc"]==j+1
+print("PASS: saved TDC cylinder order, 1-12, odd fire, two stroke, 360 flip, phase loss")
 notes.tdc_select(b'TNTR'+bytes([2,0,60,2]))
 tdc_io()
 assert not notes.tdc_saved(c.byref(a),c.byref(b))

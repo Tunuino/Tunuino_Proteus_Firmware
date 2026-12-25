@@ -9,6 +9,12 @@ enum config_result engine_angles(const struct engine_settings *s,
     if (!n || n > MAX_CYLINDERS) return BAD_COUNT;
     if (wasted_spark && n == 1) return BAD_SPARK_COMBINATION;
     if (!s->displacement_cc) return BAD_DISPLACEMENT;
+    return event_angles(s,result);
+}
+enum config_result event_angles(const struct engine_settings *s,uint32_t result[MAX_CYLINDERS]){
+    if(!s || !result || s->type>PISTON_2_STROKE)return BAD_ENGINE;
+    unsigned n=s->cylinders;
+    if(!n || n>MAX_CYLINDERS)return BAD_COUNT;
     if (s->mode > MANUAL_TDC) return BAD_MODE;
 
     const uint32_t cycle = s->type == PISTON_4_STROKE ? 72000u : 36000u;

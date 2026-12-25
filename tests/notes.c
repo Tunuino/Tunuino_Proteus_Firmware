@@ -18,3 +18,9 @@ void foreign_tdc(void) { banks[5][1].magic=0; }
 
 int busy_tdc;
 int tdc_idle(void){return !busy_tdc;}
+
+void fake_edge(unsigned angle,unsigned phase,unsigned sync){
+    static trig_report r;
+    r=(trig_report){.angle10=angle,.phase=phase,.sync=sync,.rpm=1000,.enabled=true};
+    tdc_snapshot(&r);
+}

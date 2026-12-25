@@ -1,4 +1,5 @@
 #include "notes.h"
+#include "../config/engine.h"
 #include "package.h"
 #include <string.h>
 
@@ -96,9 +97,37 @@ static int proof(const uint8_t *body) {
     for(unsigned i=0;i<32;i++) diff|=mac[i]^body[24+i];
     return diff==0;
 }
+static uint32_t get_be(const uint8_t *p);
+static const trig_report *snapshot;
+void tdc_snapshot(const trig_report *r){snapshot=r;}
+// Read-only last-edge diagnostic. Never infer compression from a 360-degree crank.
+static int cylinder_query(uint8_t *b){
+    unsigned offset,flip;
+    if(!tdc_saved(&offset,&flip) || memcmp(b+24,saved,12))return 0;
+    struct engine_settings e={.type=b[36],.cylinders=b[37],.mode=b[38]};
+    if(b[39]!=1 || !e.cylinders || e.cylinders>12 || e.type>1)return 0;
+    memcpy(e.order,b+39,e.cylinders);
+    if(e.mode==MANUAL_TDC)for(unsigned i=0;i<e.cylinders;i++)e.tdc_cdeg[i]=get_be(b+51+i*4);
+    uint32_t events[12];
+    if(event_angles(&e,events)!=CONFIG_VALID)return 0;
+    memset(b+36,0,NOTE_BODY-36);
+    const trig_report *r=snapshot;
+    if(!r || !r->enabled || !r->sync || !r->rpm || r->fault!=TR_OK)return 3;
+    if(e.type==PISTON_4_STROKE && !r->phase){b[36]=1;return 3;}
+    unsigned cycle=e.type==PISTON_4_STROKE?72000:36000;
+    unsigned a=tdc_position(r,offset,flip)*10%cycle;
+    unsigned i=0;
+    while(i+1<e.cylinders && events[i+1]<=a)i++;
+    unsigned next=(i+1)%e.cylinders;
+    b[36]=2;b[37]=e.order[i];b[38]=e.order[next];
+    unsigned values[]={a,a-events[i],(next?events[next]:cycle)-a,r->rpm};
+    for(unsigned j=0;j<4;j++)for(unsigned k=0;k<4;k++)b[40+4*j+k]=values[j]>>(24-8*k);
+    return 3;
+}
 static int access_request(uint8_t *b) {
     if(!journal(policy,0,2)) { unlocked=0; return 0; }
     int active=policy[24];
+    if(!memcmp(b,"TNCYGET1",8))return active && !unlocked?0:cylinder_query(b);
     if(!memcmp(b,"TNTDGET1",8) || !memcmp(b,"TNTDPUT1",8)){
         if(active && !unlocked) return 0;
         int write=b[4]=='P';
@@ -165,7 +194,7 @@ int note_feed(uint8_t b,uint32_t now,const uint8_t *uid,uint8_t *out) {
     if(memcmp(body+8,uid,12) || get_be(body+NOTE_BODY)!=image_crc(body,NOTE_BODY)) return -1;
     int ok=access_request(body);
     if(!ok) memset(body+20,0,NOTE_BODY-20);
-    memcpy(body,ok==2?"TNPOLI01":ok?"TNNOTE01":"TNERROR1",8);
+    memcpy(body,ok==3?"TNCYLIN1":ok==2?"TNPOLI01":ok?"TNNOTE01":"TNERROR1",8);
     uint32_t crc=image_crc(body,NOTE_BODY);
     for(unsigned i=0;i<4;i++) body[NOTE_BODY+i]=(uint8_t)(crc>>(24-8*i));
     memcpy(out,packet,NOTE_PACKET);
