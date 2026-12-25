@@ -80,6 +80,8 @@ SOURCES = ("OFF", "D1", "D2", "D3", "D4", "D5", "D6", "VR1", "VR2")
 
 PATTERNS = {
     "ALTERNATING_TRIG_HOME":128,
+    "MULTI_ON_CAM":129, "EVO_4G63":130, "F20C_AP1":131,
+    "MEASURED_HOME":132, "BMW_S14":134,
     "CBR1000RR":125,"SPLIT_36_1_1":126,"SPLIT_60_2_2":127,
     "MERCURY_BBC":121, "VOLVO_DJET_4":122, "VOLVO_DJET_6":123, "AUDI_5":124,
     "SINGLE_360": 110,
@@ -183,7 +185,7 @@ PATTERNS = {
     "NISSAN_VK56DE_CAM": 102,
     "CHRYSLER_PHASER_v6": 103,
 }
-DUAL = {128,125,122,123,124,1, 3, 15, 16, 19, 31, 36, 37, 40, 49, 54, 63, 64}
+DUAL = {129,130,131,132,134,128,125,122,123,124,1, 3, 15, 16, 19, 31, 36, 37, 40, 49, 54, 63, 64}
 OPTIONAL_HOME = {126,127,121,110, 112, *range(113,121), 2, 5, 10, 12, 21, 23, 26, 27, 32, 33, 38, 44, 45, 46, 53, 55, 57, 58, 61, 62, 68, 70, 71, 72, 74, 75, 76, 77, 80, 84, 87, 92, 93, 94, 96, 100, 101}
 
 def angle10(value):
@@ -220,7 +222,7 @@ def trigger_status(port, args):
         cmd = b"TNTR" + bytes([code, home, args.teeth, args.missing])
         if getattr(args,"extra_angle",None) is not None:
             cmd = b"TNEX" + struct.pack(">BBH",code | home<<4,args.teeth,args.extra_angle)
-        if getattr(args,"cam_input",None):
+        if getattr(args,"cam_input",None) and args.teeth==124:
             cmd=b"TNAD"+bytes([code,home,SOURCES.index(args.cam_input),0])
         args.key=cmd
         ack = query(port, cmd)
@@ -256,26 +258,44 @@ if __name__ == "__main__":
     group.add_argument("--use-saved-tdc",action="store_true")
     parser.add_argument("--crank-teeth",type=int)
     parser.add_argument("--gap-separation",type=int)
+    parser.add_argument("--cam-teeth",type=int)
+    parser.add_argument("--home-gaps",type=int,nargs="+")
     args = parser.parse_args()
     if args.save_tdc and args.first_tooth_btdc is None:
         parser.error("--save-tdc requires --first-tooth-btdc")
     if args.use_saved_tdc and args.first_tooth_btdc is not None:
         parser.error("Choose stored or temporary angle")
-    if (args.pattern=="AUDI_5")!=bool(args.cam_input):
-        parser.error("Only AUDI_5 requires --cam-input")
+    if (args.pattern in ("AUDI_5","BMW_S14"))!=bool(args.cam_input):
+        parser.error("AUDI_5 and BMW_S14 require --cam-input")
     if args.cam_input and {args.trigger,args.home}!={"VR1","VR2"}:
-        parser.error("AUDI_5 requires separate VR inputs")
+        parser.error("Three-channel patterns require separate VR inputs")
     if args.flip_cycle and args.first_tooth_btdc is None:
         parser.error("--flip-cycle requires --first-tooth-btdc")
     if (113<=PATTERNS.get(args.pattern,0)<=120)!=(args.extra_angle is not None):
         parser.error("Use --extra-angle only and always with PLUS patterns")
-    if (args.pattern=="CBR1000RR")!=(args.crank_teeth is not None):
-        parser.error("CBR1000RR requires --crank-teeth")
+    if (args.pattern in ("CBR1000RR","BMW_S14"))!=(args.crank_teeth is not None):
+        parser.error("CBR1000RR and BMW_S14 require --crank-teeth")
     if (args.pattern in ("SPLIT_36_1_1","SPLIT_60_2_2"))!=(args.gap_separation is not None):
         parser.error("Split gaps require --gap-separation in nominal pitches")
     if args.pattern in ("CBR1000RR","SPLIT_36_1_1","SPLIT_60_2_2"):
         args.extra_angle=args.crank_teeth if args.crank_teeth is not None else args.gap_separation
         if not 1<=args.extra_angle<=180: parser.error("Invalid pattern parameter")
+    if (args.pattern=="MULTI_ON_CAM")!=(args.cam_teeth is not None):
+        parser.error("MULTI_ON_CAM requires --cam-teeth")
+    if (args.pattern=="MEASURED_HOME")!=(args.home_gaps is not None):
+        parser.error("MEASURED_HOME requires --home-gaps")
+    if args.pattern=="MULTI_ON_CAM":
+        if not 2<=args.cam_teeth<=180: parser.error("Expected 2..180 cam teeth")
+        args.extra_angle=args.cam_teeth
+    if args.pattern=="BMW_S14":
+        if not 6<=args.crank_teeth<=180: parser.error("Expected 6..180 crank teeth")
+        args.extra_angle=SOURCES.index(args.cam_input)*256+args.crank_teeth
+    if args.pattern=="MEASURED_HOME":
+        g=args.home_gaps
+        if not (2<=len(g)<=4 and all(1<=n<=15 for n in g) and sum(g)%2==0 and
+                all(g!=g[i:]+g[:i] for i in range(1,len(g)))):
+            parser.error("Need 2..4 asymmetric gaps of 1..15 pitches with even sum")
+        args.extra_angle=sum(n<<(4*i) for i,n in enumerate(g))
     if args.pattern:
         if args.trigger=="OFF" or args.teeth or args.missing or args.cam_wheel or args.falling or args.home_falling:
             parser.error("Profile defines wheel and edge polarity")
@@ -293,6 +313,8 @@ if __name__ == "__main__":
         parser.error("Select a wheel explicitly")
     with serial.Serial(args.port, 115200, timeout=2, write_timeout=2) as device:
         version, uid, counters = inspect(device)
+        if PATTERNS.get(args.pattern,0)>=129 and tuple(map(int,version.split("."))) < (0,1,17):
+            parser.error("Multitooth extensions require 0.1.17")
         if args.pattern=="ALTERNATING_TRIG_HOME" and tuple(map(int,version.split("."))) < (0,1,16):
             parser.error("Alternating Trig/Home requires firmware 0.1.16")
         if (args.pattern or args.use_saved_tdc or args.first_tooth_btdc is not None) and tuple(map(int,version.split("."))) < (0,1,15):

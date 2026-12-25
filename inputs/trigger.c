@@ -98,6 +98,30 @@ static void pattern_input(decoder *d,const wheel *w,uint32_t now,bool home,bool 
 // Passive speed and reference tracking. No actuator scheduling.
 bool trigger_setup(decoder *d,trig_settings cfg) {
     *d=(decoder){.cfg=cfg};
+    if(cfg.missing==255 && cfg.teeth>=129 && cfg.teeth<=134){
+        unsigned id=cfg.teeth,x=cfg.extra;
+        bool valid=false;
+        if(id==129) valid=x>=2 && x<=180; // primary on cam, one index per cycle
+        if(id==130 || id==131) valid=!x;
+        if(id==134) valid=(x>>8)>=D1 && (x>>8)<=D6 && (x&255)>=6 && (x&255)<=180 &&
+                          ((cfg.crank==VR1 && cfg.home==VR2)||(cfg.crank==VR2 && cfg.home==VR1));
+        // Measured, ordered Home gaps only. Reject rotational symmetry.
+        if(id==132 && x<=65535){
+            unsigned count=0,total=0;
+            while(x && (x&15)){d->spans[count++]=x&15;total+=x&15;x>>=4;}
+            valid=!x && count>=2 && total>=4 && !(total%2);
+            for(unsigned k=1;k<count;k++){
+                bool same=true;
+                for(unsigned j=0;j<count;j++)
+                    if(d->spans[j]!=d->spans[(j+k)%count]) same=false;
+                if(same) valid=false;
+            }
+        }
+        if(valid && cfg.crank && cfg.crank<=VR2 && cfg.home && cfg.home<=VR2 &&
+           cfg.home!=cfg.crank && !cfg.cam_wheel && !cfg.falling && !cfg.home_falling)
+            return d->report.enabled=true;
+        d->report.fault=TR_CONFIG;return false;
+    }
     if(cfg.missing==255 && cfg.teeth==125){
         if(cfg.crank && cfg.crank<=VR2 && cfg.home && cfg.home<=VR2 && cfg.home!=cfg.crank &&
            cfg.extra>=6 && cfg.extra<=180 && !cfg.cam_wheel && !cfg.falling && cfg.home_falling)
@@ -165,7 +189,7 @@ void trigger_drop(decoder *d,enum trig_fault why) {
 void trigger_tick(decoder *d,uint32_t now) {
     if(!d->seen) return;
     uint32_t wait=500000;
-    if(d->cfg.missing==255 && (d->cfg.teeth==124 || d->cfg.teeth==125)){
+    if(d->cfg.missing==255 && (d->cfg.teeth==124 || d->cfg.teeth==125 || d->cfg.teeth>=129)){
         if(d->normal) wait=3*d->normal;
     }else if(d->cfg.missing==255){
         if(d->candidate){
@@ -327,10 +351,91 @@ static void cbr_input(decoder *d,uint32_t now,bool home){
     r->angle10=(r->tooth*7200u+cycle/2)/cycle;
 }
 
+// All references below are diagnostic edges, never an assumed cylinder TDC.
+// Primary at cam speed (one Home), F20C AP1 (4-1 cam), or measured gaps.
+// EVO uses both Home edges: long high, short high, asymmetric low.
+static void multi_input(decoder *d,uint32_t now,bool home,bool falling){
+    trigger_tick(d,now);
+    unsigned id=d->cfg.teeth;
+    bool evo=id==130;
+    unsigned gaps[4]={6,6,12,0},count=3,cycle=24;
+    if(id==129){count=1;cycle=gaps[0]=d->cfg.extra;}
+    if(id==132){
+        count=cycle=0;
+        while(count<4 && d->spans[count]){
+            gaps[count]=d->spans[count];cycle+=gaps[count++];
+        }
+    }
+    if(evo){count=4;cycle=4;}
+    trig_report *r=&d->report;
+    if(home){
+        if(!d->seen)return;
+        r->homes++;
+        if(now-d->last<20 || d->home_pending || (d->home_seen && now-d->home_time<20)){
+            trigger_drop(d,TR_AMBIGUOUS);return;
+        }
+        if(d->home_seen){
+            unsigned gap=d->home_slots;
+            if(evo){
+                // Time in half pitches of the two-tooth crank.
+                if(!d->normal){trigger_drop(d,TR_INTERVAL);return;}
+                unsigned twice=2*(now-d->home_time);
+                gap=(twice+d->normal/2)/d->normal;
+                if(!gap || gap>3 || (twice+d->normal/4)/d->normal!=gap ||
+                   (twice+3*d->normal/4)/d->normal!=gap){
+                    trigger_drop(d,TR_INTERVAL);return;
+                }
+                gap=gap*2+falling;
+                gaps[0]=5;gaps[1]=4;gaps[2]=3;gaps[3]=6;
+            }
+            if(d->candidate){
+                if(gap!=gaps[d->regular]){trigger_drop(d,TR_HOME);return;}
+                if(++d->regular==count){d->regular=0;d->home_pending=true;}
+            }else{
+                bool match=true;
+                for(unsigned i=0;i<count;i++){
+                    d->intervals[i]=i+1<count?d->intervals[i+1]:gap;
+                    if(d->intervals[i]!=gaps[i])match=false;
+                }
+                d->home_pending=match;
+            }
+        }
+        d->home_time=now;d->home_slots=0;d->home_seen=true;
+        return;
+    }
+    r->edges++;
+    if(d->seen){
+        uint32_t dt=now-d->last;
+        if(dt<20 || (d->home_seen && now-d->home_time<20) ||
+           (d->normal && (dt*4<d->normal*3 || dt*4>d->normal*5))){
+            trigger_drop(d,TR_INTERVAL);return;
+        }
+        d->normal=dt;
+    }
+    d->seen=true;d->last=now;
+    if(d->home_seen && ++d->home_slots>(d->candidate && !evo?gaps[d->regular]:cycle)){
+        trigger_drop(d,TR_HOME);return;
+    }
+    if(d->home_pending){
+        if(d->candidate && d->slots!=cycle){trigger_drop(d,TR_COUNT);return;}
+        marker(d,now,true);d->slots=0;d->home_pending=false;
+    }
+    if(!d->candidate)return;
+    if(++d->slots>cycle){trigger_drop(d,TR_COUNT);return;}
+    if(r->sync){
+        r->tooth=d->slots-1;
+        r->angle10=(r->tooth*7200u+cycle/2)/cycle;
+    }
+}
+
 // Position of the most recent matched edge. Zero is the reference preceding
 // Home when a separate single Home pulse establishes the cycle.
 void trigger_sample(decoder *d,uint32_t now,bool home,bool falling) {
-    if(d->cfg.missing==255 && d->cfg.teeth==124){
+    if(d->cfg.missing==255 && d->cfg.teeth>=129 && d->cfg.teeth<=132){
+        if(d->report.enabled) multi_input(d,now,home,falling);
+        return;
+    }
+    if(d->cfg.missing==255 && (d->cfg.teeth==124 || d->cfg.teeth==134)){
         if(d->report.enabled) audi_input(d,now,home);
         return;
     }
@@ -358,6 +463,8 @@ void trigger_sample(decoder *d,uint32_t now,bool home,bool falling) {
 
 // Audi 5-cylinder: 135 primary edges per index, 270 per cam pulse.
 void audi_input(decoder *d,uint32_t now,unsigned channel){
+    if(!d->report.enabled)return;
+    unsigned n=d->cfg.teeth==134?(d->cfg.extra&255):135;
     trigger_tick(d,now);
     trig_report *r=&d->report;
     if(channel){
@@ -365,12 +472,12 @@ void audi_input(decoder *d,uint32_t now,unsigned channel){
         if(now-d->last<20){trigger_drop(d,TR_AMBIGUOUS);return;}
         if(channel==1){
             r->homes++;
-            if(d->home_pending || (d->candidate && d->slots!=135)){
+            if(d->home_pending || (d->candidate && d->slots!=n)){
                 trigger_drop(d,TR_COUNT);return;
             }
             d->home_pending=true;
         }else if(d->candidate){
-            if(d->home_seen && d->home_slots!=270){trigger_drop(d,TR_HOME);return;}
+            if(d->home_seen && d->home_slots!=2*n){trigger_drop(d,TR_HOME);return;}
             if(d->home_seen && r->sync) r->phase=true;
             d->home_seen=true;d->home_slots=0;d->home_offset=d->slots-1;
         }
@@ -392,9 +499,9 @@ void audi_input(decoder *d,uint32_t now,unsigned channel){
         d->slots=0;d->home_pending=false;
     }
     if(!d->candidate) return;
-    if(++d->slots>135){trigger_drop(d,TR_COUNT);return;}
-    if(d->home_seen && ++d->home_slots>270){trigger_drop(d,TR_HOME);return;}
+    if(++d->slots>n){trigger_drop(d,TR_COUNT);return;}
+    if(d->home_seen && ++d->home_slots>2*n){trigger_drop(d,TR_HOME);return;}
     r->tooth=d->slots-1;
-    unsigned half=r->phase?((d->home_offset+d->home_slots)/135)%2:0;
-    r->angle10=half*3600+(r->tooth*3600u+67)/135;
+    unsigned half=r->phase?((d->home_offset+d->home_slots)/n)%2:0;
+    r->angle10=half*3600+(r->tooth*3600u+n/2)/n;
 }

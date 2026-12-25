@@ -189,7 +189,54 @@ static void alternating(void){
     assert(!d.report.sync && !d.report.phase);
     puts("PASS: alternating crank, polarity order, rollover, dropout, recovery and bad spacing");
 }
+static void multi_tests(void){
+    decoder d;
+    trig_settings cfg={.crank=D1,.home=D2,.missing=255};
+    for(unsigned id=129;id<=132;id++){
+        cfg.teeth=id;
+        cfg.extra=id==129?12:id==132?0xc66:0;
+        unsigned cycle=id==129?12:id==130?4:24;
+        for(unsigned start=0;start<cycle;start++){
+            assert(trigger_setup(&d,cfg));
+            uint32_t t=UINT_MAX-8000;
+            for(unsigned i=0;i<cycle*6;i++,t+=2000){
+                unsigned k=(start+i)%cycle;
+                trigger_edge(&d,t,false);
+                if(id==130){
+                    if(k<3)trigger_sample(&d,t+500,true,k==1);
+                    if(k==2)trigger_sample(&d,t+1500,true,true);
+                }else if(!k || (id!=129 && (k==6 || k==12)))
+                    trigger_edge(&d,t+500,true);
+                if(i<cycle)assert(!d.report.sync);
+            }
+            assert(d.report.phase && d.report.sync && d.report.rpm==60000/cycle);
+            assert(d.report.tooth==(start+cycle-2)%cycle);
+            for(unsigned i=0;i<=cycle;i++,t+=2000)trigger_edge(&d,t,false);
+            assert(!d.report.sync && !d.report.rpm && d.report.losses==1);
+        }
+        assert(trigger_setup(&d,cfg));
+        trigger_edge(&d,500,false);trigger_edge(&d,505,true);
+        assert(d.report.fault==TR_AMBIGUOUS);
+    }
+    cfg.extra=0x4242;assert(!trigger_setup(&d,cfg));
+    cfg.extra=0x1234;assert(trigger_setup(&d,cfg));
+    cfg.extra=0x102;assert(!trigger_setup(&d,cfg));
+    cfg.teeth=134;cfg.extra=(D1<<8)|100;
+    assert(!trigger_setup(&d,cfg));
+    cfg.crank=VR1;cfg.home=VR2;
+    assert(trigger_setup(&d,cfg));
+    for(unsigned i=0;i<600;i++){
+        trigger_edge(&d,i*400,false);
+        if(i%100==0)trigger_edge(&d,i*400+100,true);
+        if(i%200==50)audi_input(&d,i*400+150,2);
+    }
+    assert(d.report.sync && d.report.phase && d.report.rpm==1500);
+    trigger_tick(&d,900000);
+    assert(!d.report.phase && !d.report.sync && d.report.fault==TR_TIMEOUT);
+    puts("PASS: multitooth cam, EVO, F20C, measured Home, S14");
+}
 int main(void) {
+    multi_tests();
     alternating();
     check_more();
     check_special();
