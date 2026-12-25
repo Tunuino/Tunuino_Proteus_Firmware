@@ -34,7 +34,7 @@ static bool fits(const decoder *d,const wheel *w,unsigned i,uint32_t dt,unsigned
 static unsigned home_count(const wheel *w) {
     return (7200/w->cycle)*w->count;
 }
-static bool adaptive(unsigned id) { return (id>=144 && id<=148) || id==153; }
+static bool adaptive(unsigned id) { return (id>=144 && id<=148) || id==153 || id==161; }
 // Rotate the search window until the close pair straddles the expected
 // regular tooth. Freeze the inferred geometry until loss of sync.
 static bool split_pitch(decoder *d,unsigned n) {
@@ -43,6 +43,8 @@ static bool split_pitch(decoder *d,unsigned n) {
     bool before=d->cfg.teeth==144 || d->cfg.teeth==147 || d->cfg.teeth==148;
     unsigned shortIndex=before?n-1:0, longIndex=before?n-2:1;
     uint64_t scaled=(uint64_t)d->intervals[(d->slots+shortIndex)%n]*cycle;
+    if(d->cfg.teeth==161 && (scaled*100<(uint64_t)pitch*d->sum*6 ||
+        scaled*100>(uint64_t)pitch*d->sum*13))return false;
     if(d->cfg.teeth==153 && (scaled*10<(uint64_t)pitch*d->sum ||
         scaled*5>(uint64_t)pitch*d->sum))return false;
     if(d->cfg.teeth==148 && (scaled*100<(uint64_t)pitch*d->sum*24 ||

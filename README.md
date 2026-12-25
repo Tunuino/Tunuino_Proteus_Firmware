@@ -1,9 +1,9 @@
-# Tunuino Proteus 0.7 — USB bench bootloader v1 and firmware 0.1.23
+# Tunuino Proteus 0.7 — USB bench bootloader v1 and firmware 0.1.24
 
 Bench development only, STM32F427ZG and 8 MHz HSE. No engine control. Use an isolated board without loads. This changes the flash layout. Never install on a running vehicle. A verified full backup and independent ROM DFU recovery are prerequisites. Hardware testing is pending.
 
 * First installation: only Proteus-F427-v07-first-install.hex combines loader and application. The two ELF and raw component files are for debugging. Do not write app.bin at flash base.
-* Updates: Tunuino-Proteus-0.1.23.firmware is a Tunuino-specific container, incompatible with MaxxECU files.
+* Updates: Tunuino-Proteus-0.1.24.firmware is a Tunuino-specific container, incompatible with MaxxECU files.
 * Sectors 0–1 hold the loader (32 KiB). Sectors 2–4 hold a 512-byte header and up to 97792 bytes of application. The USB loader has no erase operations beyond sector 4. The first-install programmer must avoid mass erase. This does not certify existing calibrations for use with this firmware.
 * The application returns its UID and version via TUNUINO? on CAFE:4001. A framed TUNUINO:BOOT request resets into CAFE:4002 via a one-shot RAM flag. No valid image also selects the loader. USB IDs are for bench use only.
 * In boot mode, send ASCII TNINFO000001 to identify. TNUPDATE followed by little-endian uint32 package size requests staging. Wait for SEND then transfer the package. Wait for READY. Only TNCOMMIT followed by the four CRC bytes from offset 20 initiates programming. Idle timeout before commit is 10 seconds. Success resets the board. Recheck identity after reconnect. CRC32 detects corruption, not authenticity. Use only locally trusted images on an isolated USB connection.
@@ -159,3 +159,6 @@ Mira 3 cylinder uses TNTR 6 (rusEFI TT_DAIHATSU_3_CYL). Mira JB uses 148 with th
 
 ## 0.1.23 Primary-only diagnostics
 TNTR 154 Jeep YJ uses VR rising, two groups of four edges per turn (MTune logger 2065). 23/23/23/111 is a normalized timing estimate, not the rusEFI 40 geometry or calibrated tooth angles. 155 OM501 uses 35 normal gaps and two half gaps (diagram 1722), no 12+1 cam recognition. 156 accepts the 16-edge repeating group of logger 0927 (rusEFI 61 QR25 only, not asymmetric 84). 157 uses the VQ35 repeating 10-edge group from rusEFI 58. All reject Home assignments. Only OM501 has a unique crank index. The others report RPM without sync. No 720 degree phase, TDC calibration or physical validation.
+
+## 0.1.24 Primary signal diagnostics
+158/159 Mitsubishi 4/2: MTune scope 0245 shows about 44% high over 180 degrees. 159 assumes electrical inversion of the primary only. 160 6G72: scope 1576 shows about 42% high over 120 degrees. Both edges required for these RPM-only templates. 161 VQ30DE: scope 1434 and logger 1436 show a 3+1 short-long split. Accept 6-13% of a pitch for the short gap and learn its timing. These are engineering estimates, not factory angle specifications. No Home input, absolute phase or TDC validation. The rusEFI cam-only references 34, 79 and 60 are not substituted for the primary signal.

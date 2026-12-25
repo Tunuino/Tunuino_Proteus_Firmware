@@ -496,7 +496,42 @@ static void primary_only(void){
     }
     puts("PASS: YJ VR, OM501, Tiida, VQ35 primary patterns and alternate rejection");
 }
+static void scope_primary(void){
+    decoder d;
+    for(unsigned id=158;id<=161;id++){
+        trig_settings cfg={.crank=D1,.home=D2,.teeth=id,.missing=255};
+        assert(!trigger_setup(&d,cfg));cfg.home=0;
+        unsigned n=id==161?4:2;
+        assert(pattern_edges(cfg)==(id==161?1:3));
+        for(unsigned start=0;start<n;start++)for(unsigned bad=0;bad<3;bad++){
+            assert(trigger_setup(&d,cfg));
+            uint32_t t=UINT_MAX-5500;
+            trigger_sample(&d,t,false,id!=161 && ((start==1)^(id==159)^(bad==1)));
+            for(unsigned k=0;k<5*n;k++){
+                unsigned j=(start+k)%n;
+                unsigned dt=id==160?(j?7040:4960):(j?10080:7920);
+                bool falling=(j==0)^(id==159)^(bad==1);
+                if(id==161){
+                    unsigned gap=bad==2?3000:1080;
+                    dt=j>=2?12000:((j==0)^(bad==1))?gap:12000-gap;
+                    falling=false;
+                }else if(bad==2)dt=id==160?6000:9000;
+                t+=dt;
+                trigger_sample(&d,t,false,falling);
+                assert(!d.report.phase);
+                if(bad || k+1<2*n)assert(!d.report.rpm);
+            }
+            if(!bad){
+                assert(d.report.rpm==1667 && d.report.sync==(id==161));
+                trigger_sample(&d,t+50,false,false);
+                assert(!d.report.rpm && !d.report.sync);
+            }
+        }
+    }
+    puts("PASS: Mitsubishi polarity, 6G72 duty and VQ30 split");
+}
 int main(void) {
+    scope_primary();
     primary_only();
     logger_variants();
     mira_renix();

@@ -79,6 +79,7 @@ SOURCES = ("OFF", "D1", "D2", "D3", "D4", "D5", "D6", "VR1", "VR2")
 
 
 PATTERNS = {
+    "MITSU_42_RPM":158, "MITSU_42_INV_RPM":159, "6G72_RPM":160, "VQ30_CRANK":161,
     "YJ_VR":154, "OM501_CRANK":155, "TIIDA_16":156, "VQ35_CRANK":157,
     "NB_OLD":150, "RENIX_66_LOG":151, "EJ25_EARLY":152, "ROVER_V8":153,
     "MIRA_JB":148, "RENIX_VR_HOME":149,
@@ -325,6 +326,8 @@ if __name__ == "__main__":
         parser.error("Select a wheel explicitly")
     with serial.Serial(args.port, 115200, timeout=2, write_timeout=2) as device:
         version, uid, counters = inspect(device)
+        if PATTERNS.get(args.pattern,0)>=158 and tuple(map(int,version.split("."))) < (0,1,24):
+            parser.error("This profile requires firmware 0.1.24")
         if PATTERNS.get(args.pattern,0)>=154 and tuple(map(int,version.split("."))) < (0,1,23):
             parser.error("This profile requires firmware 0.1.23")
         if PATTERNS.get(args.pattern,0)>=150 and tuple(map(int,version.split("."))) < (0,1,22):
