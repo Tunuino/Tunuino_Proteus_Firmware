@@ -14,7 +14,7 @@ def feed(data):
             replies.append(response.raw)
     return replies
 request=frame(b"TUNUINO?")
-body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,46])+b'TN01'+uid
+body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,47])+b'TN01'+uid
 expected=frame(body)
 for i in range(len(request)):
     bad=bytearray(request)
@@ -48,7 +48,7 @@ for i in range(len(stat)):
     bad=bytearray(stat)
     bad[i]^=1
     assert not feed(bad)
-assert inspect_board(BenchPort())==("0.1.46",uid.hex().upper(),(0,3,4))
+assert inspect_board(BenchPort())==("0.1.47",uid.hex().upper(),(0,3,4))
 assert feed(info+request)==[frame(b"TNINFO01"+bytes(6)+bytes([15])+bytes(5)+uid),expected]
 print("PASS: TNSTAT01 counters, damaged frames, UID and bench client")
 
@@ -292,11 +292,11 @@ def real(**updates):
 assert real()==plan
 def surface(nx,ny,value):
     return dict(rpm_axis=[100*i for i in range(nx)],map_axis_pa=[10000*i for i in range(ny)],values=[value]*(nx*ny))
-for dims in [((16,11),(15,12),(15,11)),((32,32),)*3]:
+for dims in [((16,11),(15,12),(15,11)),((20,20),)*3]:
     tables={name:surface(*shape,v) for name,shape,v in zip(("ve_milli","lambda_milli","advance_cdeg"),dims,(1000,1000,1200))}
     assert real(maps=tables)==plan
     assert preview(maps=tables)==plan
-tables["ve_milli"]["values"][10*32+10]=1150
+tables["ve_milli"]["values"][10*20+10]=1150
 assert real(maps=tables)==preview(ve_milli=[1150]*4)
 tables["advance_cdeg"]["values"][-1]=36001
 try:real(maps=tables)
@@ -312,7 +312,23 @@ assert chunk(4000,123)==b"TNERROR1"
 for offset in range(2000,len(blob),2000):
     assert chunk(offset,123)==(b"TNERROR1" if offset+2000>=len(blob) else b"TNMAPOK1")
 assert real()==plan
-print("PASS: independent VE 16x11, lambda 15x12, ignition 15x11, 32x32, cell lookup, invalid final cell, order and CRC")
+# Exercise both validators separately, including valid-CRC packets that
+# fit in the aggregate bank but exceed a single axis limit.
+for nx,ny in ((21,1),(1,21)):
+    for name in tables:
+        bad={k:surface(1,1,1000) for k in tables}
+        bad[name]=surface(nx,ny,1000)
+        try:map_data(dict(maps=bad))
+        except ValueError:pass
+        else:raise AssertionError(("host accepted",nx,ny,name))
+        words=[]
+        for m in bad.values():
+            x,y=m["rpm_axis"],m["map_axis_pa"]
+            words.extend([len(x),len(y)]+x+y+m["values"])
+        blob=struct.pack(">%di"%len(words),*words)
+        assert chunk(0,zlib.crc32(blob))==b"TNERROR1"
+print("PASS: 21 columns or rows rejected for each map by host and firmware")
+print("PASS: independent VE 16x11, lambda 15x12, ignition 15x11, 20x20, cell lookup, invalid final cell, order and CRC")
 report[7]=3500
 assert real()==preview(map_pa=125000)
 report[18]=1000

@@ -228,8 +228,8 @@ def map_data(cfg):
         table=cfg["maps"][name] if "maps" in cfg else cfg
         x,y=table["rpm_axis"],table["map_axis_pa"]
         for axis in (x,y):
-            if not 1<=len(axis)<=32 or sorted(set(axis))!=axis or axis[0]<0:
-                raise ValueError("Invalid map axis")
+            if not 1<=len(axis)<=20 or sorted(set(axis))!=axis or axis[0]<0:
+                raise ValueError("Each map axis requires 1 to 20 strictly increasing non-negative points")
         cells=table["values"] if "maps" in cfg else cfg[name]
         if len(cells)!=len(x)*len(y):raise ValueError("Invalid map size")
         extended |= max(len(x),len(y))>8
@@ -525,7 +525,7 @@ if __name__ == "__main__":
         if tuple(map(int, version.split("."))) >= (0,1,9):
             print("Calibrated snapshot:", read_calibration(device))
         if args.continuous_test and tuple(map(int,version.split(".")))<(0,1,39):parser.error("Requires firmware 0.1.39")
-        if preview is not None and map_data(preview) and tuple(map(int,version.split(".")))<(0,1,46):parser.error("Extended maps require firmware 0.1.46")
+        if preview is not None and map_data(preview) and tuple(map(int,version.split(".")))<(0,1,46):parser.error("Extended maps require firmware 0.1.47")
         if preview is not None and "sensors" in preview and tuple(map(int,version.split(".")))<(0,1,45):parser.error("Live inputs require firmware 0.1.45")
         if args.timer_test and tuple(map(int,version.split(".")))<(0,1,38):parser.error("Requires firmware 0.1.38")
         if preview is not None and tuple(map(int,version.split(".")))<(0,1,37):parser.error("Requires firmware 0.1.37")

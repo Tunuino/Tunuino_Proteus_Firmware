@@ -28,7 +28,7 @@ static void insert(uint8_t *out,unsigned cylinder,unsigned kind,unsigned us){
 }
 // Three independent axes and surfaces, decoded once, never on the ISR stack.
 #include "../boot/package.h"
-enum { WORDS=3*(2+2*MAP_SIDE+MAP_SIDE*MAP_SIDE) };
+enum { TUNE_SIDE=20, WORDS=3*(2+2*TUNE_SIDE+TUNE_SIDE*TUNE_SIDE) };
 static int32_t bank[WORDS];
 static calibration_map surfaces[3];
 static uint32_t expected,received,checksum;
@@ -39,7 +39,7 @@ static bool validate_bank(void){
     for(unsigned t=0;t<3;t++){
         if(at+2>expected/4)return false;
         unsigned nx=bank[at++],ny=bank[at++];
-        if(!nx || nx>MAP_SIDE || !ny || ny>MAP_SIDE ||
+        if(!nx || nx>TUNE_SIDE || !ny || ny>TUNE_SIDE ||
            at+nx+ny+nx*ny>expected/4)return false;
         calibration_map m={bank+at,bank+at+nx,bank+at+nx+ny,nx,ny,nx*ny};
         int32_t test;
