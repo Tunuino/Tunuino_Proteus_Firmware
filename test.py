@@ -662,6 +662,8 @@ notes.tdc_select(key)
 assert tdc_io()[1]==cal(900)
 notes.fake_edge(4500,1,1)
 cylinder_status(CylinderPort(),uid.hex(),cal(900),[1,3,4,2],4,None,stored)
+notes.observe_test(550,0,1)
+assert auto_report()[1]==3
 for flags,reason in [(19,0),(23,5),(27,6),(3,4),(18,4)]:
     report[0]+=1;notes.schedule_sample(report,500)
     notes.observe_test(60+report[0],0,1)
