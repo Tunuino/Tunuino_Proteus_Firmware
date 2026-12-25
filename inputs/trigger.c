@@ -11,7 +11,13 @@ typedef struct {
 static const wheel profiles[]={
 #include "wheels.inc"
 };
+static bool primary_logger(unsigned id){return id>=187 && id<=191;}
 static const wheel *profile(unsigned id) {
+    // Primary geometry only. No donor TDC or Home assumptions.
+    if(primary_logger(id)){
+        static const unsigned geometry[]={85,70,101,100,23};
+        id=geometry[id-187];
+    }
     if(id==183 || id==184) id=142;
     if(id==185) id=61;
     if(id==178) id=154;
@@ -38,6 +44,7 @@ static const wheel *profile(unsigned id) {
     return id<sizeof profiles/sizeof *profiles && profiles[id].count ? profiles+id : 0;
 }
 unsigned pattern_edges(trig_settings cfg) {
+    if(cfg.missing==255 && cfg.teeth==190)return 2; // K12B, digital falling
     const wheel *w=cfg.missing==255?profile(cfg.teeth):0;
     return w?w->edges:0;
 }
@@ -251,6 +258,10 @@ bool trigger_setup(decoder *d,trig_settings cfg) {
         d->report.fault=TR_CONFIG;return false;
     }
     if(cfg.missing==255){
+        if(primary_logger(cfg.teeth) && (cfg.home || (cfg.teeth==187 && cfg.crank!=VR1 && cfg.crank!=VR2) ||
+           (cfg.teeth==190 && cfg.crank>D6))){
+            d->report.fault=TR_CONFIG;return false;
+        }
         if((cfg.teeth==186 && cfg.home>D6) || (cfg.teeth==178 && (cfg.home>D6 || (cfg.crank!=VR1 && cfg.crank!=VR2))) ||
            (cfg.teeth==154 && cfg.crank!=VR1 && cfg.crank!=VR2) ||
            ((cfg.teeth==171 || cfg.teeth==167 || cfg.teeth==156 || cfg.teeth==157) && cfg.home)){
@@ -651,6 +662,12 @@ void trigger_sample(decoder *d,uint32_t now,bool home,bool falling) {
     if(d->cfg.missing==255 && d->cfg.teeth==125){
         if(d->report.enabled) cbr_input(d,now,home);
         return;
+    }
+    if(d->report.enabled && d->cfg.missing==255 && primary_logger(d->cfg.teeth)){
+        if(home)return;
+        if(falling!=(d->cfg.teeth==190)){trigger_drop(d,TR_INTERVAL);return;}
+        // Normalize the captured active edge to the geometry template.
+        falling=false;
     }
     decode(d,now,home,falling);
     trig_report *r=&d->report;

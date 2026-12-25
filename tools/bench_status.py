@@ -79,6 +79,7 @@ SOURCES = ("OFF", "D1", "D2", "D3", "D4", "D5", "D6", "VR1", "VR2")
 
 
 PATTERNS = {
+    "CATALYST":187, "EVO_X":188, "QG18":189, "K12B":190, "M15A_KFVE":191,
     "VIPER_GEN1_HOME":186, "3A92_HOME":183, "6G75_HOME":184, "TIIDA_HOME":185,
     "YJ_HOME":178, "OM501_HOME":179, "M42_HOME":180, "M42_INV_HOME":181, "6G72_HOME":182,
     "LOTUS_HOME":174, "GSX_HOME":175, "VQ30_HOME":176, "VQ35_HOME":177,
@@ -319,6 +320,10 @@ if __name__ == "__main__":
         if args.trigger=="OFF" or args.teeth or args.missing or args.cam_wheel or args.falling or args.home_falling:
             parser.error("Profile defines wheel and edge polarity")
         ident = PATTERNS[args.pattern]
+        if ident==187 and args.trigger not in ("VR1","VR2"):
+            parser.error("Catalyst requires VR1 or VR2")
+        if ident==190 and args.trigger in ("VR1","VR2"):
+            parser.error("K12B requires D1-D6")
         if args.home == "OFF" and ident in DUAL:
             parser.error("This pattern requires --home for its second signal")
         if args.home != "OFF" and (ident not in DUAL | OPTIONAL_HOME or args.home == (args.trigger or "D1")):
@@ -332,6 +337,8 @@ if __name__ == "__main__":
         parser.error("Select a wheel explicitly")
     with serial.Serial(args.port, 115200, timeout=2, write_timeout=2) as device:
         version, uid, counters = inspect(device)
+        if PATTERNS.get(args.pattern,0)>=187 and tuple(map(int,version.split("."))) < (0,1,33):
+            parser.error("This profile requires firmware 0.1.33")
         if PATTERNS.get(args.pattern,0)==186 and tuple(map(int,version.split("."))) < (0,1,31):
             parser.error("This profile requires firmware 0.1.31")
         if PATTERNS.get(args.pattern,0)>=183 and tuple(map(int,version.split("."))) < (0,1,30):

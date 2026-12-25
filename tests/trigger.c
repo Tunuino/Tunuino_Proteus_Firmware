@@ -128,6 +128,42 @@ static void check_special(void){
     assert(!d.report.phase && !d.report.sync);
     puts("PASS: Audi 135, Mercury BBC and D-Jet 4/6");
 }
+static void primary_loggers(void){
+    const unsigned counts[]={21,33,17,32,30};
+    for(unsigned m=0;m<5;m++){
+        unsigned n=counts[m],id=187+m;
+        decoder d;
+        trig_settings cfg={.crank=m?D1:VR1,.home=D2,.teeth=id,.missing=255};
+        assert(!trigger_setup(&d,cfg));cfg.home=0;
+        if(m==0 || m==3){
+            cfg.crank=m?VR1:D1;assert(!trigger_setup(&d,cfg));cfg.crank=m?D1:VR1;
+        }
+        assert(pattern_edges(cfg)==(m==3?2:1));
+        for(unsigned start=0;start<n;start++){
+            assert(trigger_setup(&d,cfg));
+            uint32_t t=UINT_MAX-12000;
+            for(unsigned k=0;k<5*n;k++){
+                unsigned j=(start+k)%n;
+                trigger_sample(&d,t,false,m==3);
+                if(k>=3*n){
+                    assert(d.report.rpm==1667 && !d.report.phase && d.report.sync==(m!=2));
+                    if(m!=2 && !j)assert(!d.report.angle10);
+                }
+                unsigned units=m==0?(j==9?3:j==20?2:1):
+                    m==1?(j==16?2:j==32?3:1):
+                    m==2?(j==15?2:1):
+                    m==3?((j==8 || j==30)?3:1):
+                    ((j==11 || j==27 || j==28)?3:1);
+                t+=units*(m?1000:1500);
+            }
+            trigger_sample(&d,t,false,m!=3);
+            assert(!d.report.sync && !d.report.rpm && d.report.fault==TR_INTERVAL);
+            for(unsigned k=1;k<=5*n;k++)trigger_sample(&d,t+k*1000,false,m==3);
+            assert(!d.report.sync && !d.report.rpm);
+        }
+    }
+    puts("PASS: Catalyst EVO-X QG18 K12B M15A primary patterns, all offsets and polarity");
+}
 static void reference_edges(void){
     decoder d;
     for(unsigned n=6;n<=8;n+=2){
@@ -856,6 +892,7 @@ static void paired_loggers(void){
     puts("PASS: 3A92 6G75 Tiida relative phase and Home timeout");
 }
 int main(void) {
+    primary_loggers();
     reference_edges();
     viper_gen1();
     paired_loggers();
