@@ -269,8 +269,10 @@ static void paired_tests(void){
     const unsigned nb[]={0,1100,1800,2900,3600,4700,5400,6500};
     const unsigned k20[]={0,300,600,900,1200,1500,1800,2100,2400,2700,3000,3300,3400};
     const unsigned nbCam[]={0,3190,3600},kCam[]={0,1800,3600,5400,5950};
-    for(unsigned id=138;id<=139;id++){
-        unsigned n=id==138?8:26,m=id==138?3:5;
+    const unsigned old[]={0,1000,1800,2800,3600,4600,5400,6400};
+    for(unsigned variant=0;variant<3;variant++){
+        unsigned id=variant==2?150:138+variant;
+        unsigned n=id!=139?8:26,m=id!=139?3:5;
         for(unsigned shift=25;shift<300;shift+=50){
             decoder d;
             trig_settings cfg={.crank=D1,.teeth=id,.missing=255};
@@ -280,8 +282,8 @@ static void paired_tests(void){
             for(unsigned cycle=0;cycle<8;cycle++){
                 unsigned i=0,j=0;
                 while(i<n || j<m){
-                    unsigned a=i==n?7200:id==138?nb[i]:k20[i%13]+3600*(i/13);
-                    unsigned b=j==m?7200:shift+(id==138?nbCam[j]:kCam[j]);
+                    unsigned a=i==n?7200:id==150?old[i]:id==138?nb[i]:k20[i%13]+3600*(i/13);
+                    unsigned b=j==m?7200:shift+(id!=139?nbCam[j]:kCam[j]);
                     if(a<b){trigger_edge(&d,base+a*10,false);i++;}
                     else{
                         if(cycle<6)trigger_edge(&d,base+b*10,true);
@@ -428,7 +430,40 @@ static void mira_renix(void) {
     }
     puts("PASS: Mira cam variants, Renix VR and Home loss");
 }
+static void logger_variants(void){
+    decoder d;
+    for(unsigned id=151;id<=153;id++)for(unsigned bad=0;bad<2;bad++){
+        trig_settings cfg={.crank=D1,.teeth=id,.missing=255};
+        if(id!=153){assert(!trigger_setup(&d,cfg));cfg.home=D2;}
+        assert(trigger_setup(&d,cfg));
+        uint32_t t=UINT_MAX-30000;
+        trigger_edge(&d,t,false);
+        for(unsigned lap=0;lap<6;lap++){
+            if(id!=153 && lap<4)trigger_edge(&d,t+100,true);
+            unsigned reps=id==151?6:id==152?4:2;
+            for(unsigned k=0;k<reps;k++){
+                unsigned count=id==151?20:id==152?3:9;
+                for(unsigned j=0;j<count;j++){
+                    unsigned dt;
+                    if(id==151)dt=j>=2?600:bad?1200:j?800:1600;
+                    else if(id==152)dt=bad?(j==0?320:j==1?550:930):(j==0?278:j==1?651:871);
+                    else dt=j>=2?450:bad?(j?65:385):(j?385:65);
+                    t+=dt*10;
+                    trigger_edge(&d,t,false);
+                    if(bad)assert(!d.report.sync && !d.report.phase);
+                }
+            }
+            if(lap==3 && !bad){
+                assert(d.report.sync && d.report.phase==(id!=153));
+                assert(d.report.rpm==(id==151?152:1667));
+            }
+        }
+        if(id!=153)assert(!d.report.phase);
+    }
+    puts("PASS: Renix, early EJ25, Rover, rejecting alternate intervals");
+}
 int main(void) {
+    logger_variants();
     mira_renix();
     check_split();
     compression_tests();

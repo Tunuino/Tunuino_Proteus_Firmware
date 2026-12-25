@@ -32,7 +32,7 @@ static bool fits(const decoder *d,const wheel *w,unsigned i,uint32_t dt,unsigned
 static unsigned home_count(const wheel *w) {
     return (7200/w->cycle)*w->count;
 }
-static bool adaptive(unsigned id) { return id>=144 && id<=148; }
+static bool adaptive(unsigned id) { return (id>=144 && id<=148) || id==153; }
 // Rotate the search window until the close pair straddles the expected
 // regular tooth. Freeze the inferred geometry until loss of sync.
 static bool split_pitch(decoder *d,unsigned n) {
@@ -41,6 +41,8 @@ static bool split_pitch(decoder *d,unsigned n) {
     bool before=d->cfg.teeth==144 || d->cfg.teeth==147 || d->cfg.teeth==148;
     unsigned shortIndex=before?n-1:0, longIndex=before?n-2:1;
     uint64_t scaled=(uint64_t)d->intervals[(d->slots+shortIndex)%n]*cycle;
+    if(d->cfg.teeth==153 && (scaled*10<(uint64_t)pitch*d->sum ||
+        scaled*5>(uint64_t)pitch*d->sum))return false;
     if(d->cfg.teeth==148 && (scaled*100<(uint64_t)pitch*d->sum*24 ||
         scaled*100>(uint64_t)pitch*d->sum*32))return false;
     if(scaled*20<(uint64_t)pitch*d->sum || scaled*5>(uint64_t)pitch*d->sum*2) return false;
@@ -94,7 +96,7 @@ static void patterned(decoder *d,const wheel *w,uint32_t dt,unsigned kind) {
 // Only the endpoint of a complete train is a Home marker. Existing Home logic
 // still requires a second marker at exactly the same tooth after 720 degrees.
 static bool cam_marker(decoder *d,const wheel *crank,uint32_t now){
-    const wheel *cam=profile(d->cfg.teeth==143?103:d->cfg.teeth==138?43:67);
+    const wheel *cam=profile(d->cfg.teeth==143?103:(d->cfg.teeth==138 || d->cfg.teeth==150)?43:67);
     if(!d->cam_started){
         d->cam_last=now;d->cam_started=true;return false;
     }
@@ -123,7 +125,7 @@ static void pattern_input(decoder *d,const wheel *w,uint32_t now,bool home,bool 
     }
     if(home && !w->dual) {
         if(!d->candidate) return;
-        if(d->cfg.teeth==138 || d->cfg.teeth==139 || d->cfg.teeth==143){
+        if(d->cfg.teeth==138 || d->cfg.teeth==139 || d->cfg.teeth==143 || d->cfg.teeth==150){
             if(now-d->last<20){trigger_drop(d,TR_AMBIGUOUS);return;}
             if(!cam_marker(d,w,now))return;
         }
@@ -196,7 +198,7 @@ bool trigger_setup(decoder *d,trig_settings cfg) {
         if(cfg.teeth==149 && (!cfg.home || (cfg.crank!=VR1 && cfg.crank!=VR2))){
             d->report.fault=TR_CONFIG;return false;
         }
-        if((cfg.teeth==138 || cfg.teeth==139 || cfg.teeth==143) && !cfg.home){
+        if((cfg.teeth==138 || cfg.teeth==139 || cfg.teeth==143 || (cfg.teeth>=150 && cfg.teeth<=152)) && !cfg.home){
             d->report.fault=TR_CONFIG;return false;
         }
         const wheel *w=profile(cfg.teeth);
