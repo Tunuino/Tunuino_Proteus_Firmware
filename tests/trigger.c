@@ -462,7 +462,42 @@ static void logger_variants(void){
     }
     puts("PASS: Renix, early EJ25, Rover, rejecting alternate intervals");
 }
+static void primary_only(void){
+    decoder d;
+    for(unsigned id=154;id<=157;id++){
+        trig_settings cfg={.crank=VR1,.home=D2,.teeth=id,.missing=255};
+        assert(!trigger_setup(&d,cfg));
+        cfg.home=0;
+        if(id==154){
+            cfg.crank=D1;assert(!trigger_setup(&d,cfg));cfg.crank=VR1;
+        }
+        unsigned n=id==154?4:id==155?37:id==156?16:10;
+        for(unsigned start=0;start<n;start++)for(unsigned bad=0;bad<2;bad++){
+            assert(trigger_setup(&d,cfg));
+            uint32_t t=UINT_MAX-8000;
+            trigger_edge(&d,t,false);
+            for(unsigned k=0;k<6*n;k++){
+                unsigned j=(start+k)%n,dt=1000;
+                if(id==154)dt=j==3?(bad?12000:11130):(bad?2000:2290);
+                if(id==155 && j>=35)dt=bad?1000:500;
+                if(id==156 && (bad?((start+k)%32==21 || (start+k)%32==31):j==15))dt=3000;
+                if(id==157 && j==9)dt=bad?2000:3000;
+                t+=dt;
+                trigger_edge(&d,t,false);
+                assert(!d.report.phase);
+                if(bad || k+1<2*n)assert(!d.report.rpm);
+            }
+            if(!bad){
+                assert(d.report.rpm==1667 && d.report.sync==(id==155));
+                trigger_tick(&d,t+600000);
+                assert(!d.report.rpm && !d.report.sync);
+            }
+        }
+    }
+    puts("PASS: YJ VR, OM501, Tiida, VQ35 primary patterns and alternate rejection");
+}
 int main(void) {
+    primary_only();
     logger_variants();
     mira_renix();
     check_split();

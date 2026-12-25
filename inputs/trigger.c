@@ -12,6 +12,8 @@ static const wheel profiles[]={
 #include "wheels.inc"
 };
 static const wheel *profile(unsigned id) {
+    if(id==156) id=61; // Tiida logger 0927
+    if(id==157) id=58; // VQ35 crank
     if(id==149) id=44; // Renix conditioned VR
     if(id==138) id=33; // NB crank
     if(id==139) id=46; // K20 crank
@@ -195,6 +197,10 @@ bool trigger_setup(decoder *d,trig_settings cfg) {
         d->report.fault=TR_CONFIG;return false;
     }
     if(cfg.missing==255){
+        if((cfg.teeth==154 && cfg.crank!=VR1 && cfg.crank!=VR2) ||
+           ((cfg.teeth==156 || cfg.teeth==157) && cfg.home)){
+            d->report.fault=TR_CONFIG;return false;
+        }
         if(cfg.teeth==149 && (!cfg.home || (cfg.crank!=VR1 && cfg.crank!=VR2))){
             d->report.fault=TR_CONFIG;return false;
         }
