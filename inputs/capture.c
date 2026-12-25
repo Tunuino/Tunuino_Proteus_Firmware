@@ -63,14 +63,14 @@ bool capture_configure(trig_settings cfg) {
     EXTI->PR=mask;
     head=tail=fault=0;
     dec=next;
-    home_bit=route(cfg.home,cfg.home_falling || (cfg.missing==255 && (cfg.teeth==178 || cfg.teeth==186)));
+    home_bit=route(cfg.home,trigger_falling(cfg,true));
     cam_bit=0;
     if(cfg.missing==255){
         if(cfg.teeth==124) cam_bit=route(cfg.extra,false);
         if(cfg.teeth==134) cam_bit=route(cfg.extra>>8,false);
         if(cfg.teeth==130) EXTI->FTSR|=home_bit;
     }
-    mask=cam_bit|home_bit|route(cfg.crank,cfg.falling);
+    mask=cam_bit|home_bit|route(cfg.crank,trigger_falling(cfg,false));
     unsigned mode=pattern_edges(cfg);
     if(mode){
         uint32_t selected=mode==3?mask:mask&~home_bit;

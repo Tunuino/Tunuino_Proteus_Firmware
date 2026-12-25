@@ -128,6 +128,41 @@ static void check_special(void){
     assert(!d.report.phase && !d.report.sync);
     puts("PASS: Audi 135, Mercury BBC and D-Jet 4/6");
 }
+static void reference_edges(void){
+    decoder d;
+    for(unsigned n=6;n<=8;n+=2){
+        trig_settings cfg={.crank=D1,.teeth=n==6?39:65,.missing=255};
+        unsigned pitch=7200/n;
+        for(unsigned start=0;start<n;start++){
+            assert(trigger_setup(&d,cfg));
+            uint32_t t=UINT_MAX-15000;
+            for(unsigned k=0;k<5*n;k++){
+                unsigned j=(start+k)%n;
+                trigger_sample(&d,t,false,false);
+                if(k>=3*n){
+                    assert(d.report.phase && d.report.sync);
+                    assert(d.report.angle10==pitch*j+(j==n-1?pitch/4:0));
+                }
+                t+=10*(j==n-2?pitch*5/4:j==n-1?pitch*3/4:pitch);
+            }
+            trigger_sample(&d,t,false,true);
+            assert(!d.report.phase && !d.report.sync && d.report.fault==TR_INTERVAL);
+        }
+    }
+    const unsigned ids[]={125,178,186};
+    for(unsigned i=0;i<3;i++){
+        trig_settings cfg={.crank=i==1?VR1:D1,.home=D2,.teeth=ids[i],.missing=255,
+                           .extra=i?0:12,.home_falling=i==0};
+        assert(trigger_setup(&d,cfg));
+        assert(trigger_falling(cfg,true) && !trigger_falling(cfg,false));
+        trigger_sample(&d,1000,false,false);
+        trigger_sample(&d,1500,true,false);
+        assert(d.report.fault==TR_HOME && !d.report.sync);
+        trigger_sample(&d,2000,false,true);
+        assert(d.report.fault==TR_INTERVAL && !d.report.phase);
+    }
+    puts("PASS: PIP 6/8 all reference positions, CBR Jeep Viper edge checks");
+}
 static void check_more(void){
     decoder d;
     trig_settings cfg={.crank=D1,.home=D2,.teeth=125,.missing=255,.extra=12,.home_falling=true};
@@ -821,6 +856,7 @@ static void paired_loggers(void){
     puts("PASS: 3A92 6G75 Tiida relative phase and Home timeout");
 }
 int main(void) {
+    reference_edges();
     viper_gen1();
     paired_loggers();
     phase_edges();

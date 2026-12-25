@@ -35,6 +35,7 @@ typedef struct {
 } decoder;
 bool trigger_setup(decoder *d,trig_settings cfg);
 void trigger_edge(decoder *d,uint32_t now,bool home);
+bool trigger_falling(trig_settings cfg,bool home);
 unsigned pattern_edges(trig_settings cfg);
 void trigger_sample(decoder *d,uint32_t now,bool home,bool falling);
 void audi_input(decoder *d,uint32_t now,unsigned channel);

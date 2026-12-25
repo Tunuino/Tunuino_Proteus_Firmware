@@ -180,7 +180,6 @@ static void pattern_input(decoder *d,const wheel *w,uint32_t now,bool home,bool 
     }
     if(home && !w->dual) {
         if(!d->candidate) return;
-        if((d->cfg.teeth==178 || d->cfg.teeth==186) && !falling){trigger_drop(d,TR_HOME);return;}
         if((d->cfg.teeth>=179 && d->cfg.teeth<=185) || d->cfg.teeth==176 || d->cfg.teeth==177 || d->cfg.teeth==166 || d->cfg.teeth==168 || d->cfg.teeth==138 || d->cfg.teeth==139 || d->cfg.teeth==143 || d->cfg.teeth==150){
             if(now-d->last<20){trigger_drop(d,TR_AMBIGUOUS);return;}
             if(!cam_marker(d,w,now,falling))return;
@@ -189,7 +188,7 @@ static void pattern_input(decoder *d,const wheel *w,uint32_t now,bool home,bool 
             trigger_drop(d,TR_HOME);return;
         }
         if(d->home_seen) d->report.phase=d->report.sync=true;
-        if(d->cfg.teeth==186 && d->home_seen)d->report.tooth=d->regular;
+        if(d->home_seen)d->report.tooth=d->regular;
         d->home_offset=d->regular;
         d->home_seen=true;
         d->home_time=now;
@@ -379,8 +378,14 @@ static void home_edge(decoder *d,uint32_t now) {
     d->home_offset=d->report.tooth;
     d->home_slots=0;
 }
+// Single-edge defaults shared by EXTI and synthetic edges. Both-edge
+// profiles still require explicit levels via trigger_sample.
+bool trigger_falling(trig_settings cfg,bool home){
+    if(cfg.missing==255 && home && (cfg.teeth==178 || cfg.teeth==186))return true;
+    return (home?cfg.home_falling:cfg.falling) || pattern_edges(cfg)==2;
+}
 void trigger_edge(decoder *d,uint32_t now,bool home) {
-    trigger_sample(d,now,home,pattern_edges(d->cfg)==2);
+    trigger_sample(d,now,home,trigger_falling(d->cfg,home));
 }
 static void decode(decoder *d,uint32_t now,bool home,bool falling) {
     if(d->report.enabled && d->cfg.missing==255){
@@ -625,6 +630,12 @@ static void compression_input(decoder *d,uint32_t now,bool home){
 // Position of the most recent matched edge. Zero is the reference preceding
 // Home when a separate single Home pulse establishes the cycle.
 void trigger_sample(decoder *d,uint32_t now,bool home,bool falling) {
+    if(d->report.enabled && d->cfg.missing==255 &&
+       (d->cfg.teeth==125 || d->cfg.teeth==178 || d->cfg.teeth==186 ||
+        d->cfg.teeth==39 || d->cfg.teeth==65) &&
+       (!home || d->cfg.home) && falling!=trigger_falling(d->cfg,home)){
+        trigger_drop(d,home?TR_HOME:TR_INTERVAL);return;
+    }
     if(d->cfg.missing==255 && d->cfg.teeth==140){
         if(d->report.enabled)compression_input(d,now,home);
         return;
