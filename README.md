@@ -1,9 +1,9 @@
-# Tunuino Proteus 0.7 — USB bench bootloader v1 and firmware 0.1.25
+# Tunuino Proteus 0.7 — USB bench bootloader v1 and firmware 0.1.26
 
 Bench development only, STM32F427ZG and 8 MHz HSE. No engine control. Use an isolated board without loads. This changes the flash layout. Never install on a running vehicle. A verified full backup and independent ROM DFU recovery are prerequisites. Hardware testing is pending.
 
 * First installation: only Proteus-F427-v07-first-install.hex combines loader and application. The two ELF and raw component files are for debugging. Do not write app.bin at flash base.
-* Updates: Tunuino-Proteus-0.1.25.firmware is a Tunuino-specific container, incompatible with MaxxECU files.
+* Updates: Tunuino-Proteus-0.1.26.firmware is a Tunuino-specific container, incompatible with MaxxECU files.
 * Sectors 0–1 hold the loader (32 KiB). Sectors 2–4 hold a 512-byte header and up to 97792 bytes of application. The USB loader has no erase operations beyond sector 4. The first-install programmer must avoid mass erase. This does not certify existing calibrations for use with this firmware.
 * The application returns its UID and version via TUNUINO? on CAFE:4001. A framed TUNUINO:BOOT request resets into CAFE:4002 via a one-shot RAM flag. No valid image also selects the loader. USB IDs are for bench use only.
 * In boot mode, send ASCII TNINFO000001 to identify. TNUPDATE followed by little-endian uint32 package size requests staging. Wait for SEND then transfer the package. Wait for READY. Only TNCOMMIT followed by the four CRC bytes from offset 20 initiates programming. Idle timeout before commit is 10 seconds. Success resets the board. Recheck identity after reconnect. CRC32 detects corruption, not authenticity. Use only locally trusted images on an isolated USB connection.
@@ -165,3 +165,6 @@ TNTR 154 Jeep YJ uses VR rising, two groups of four edges per turn (MTune logger
 
 ## 0.1.25 Passive GM and Suzuki signal checks
 162 LS 24x requires one rising Home per 720 degrees; 163 checks the crank only, without decoding arbitrary cams. Both select the rising-edge sequence of rusEFI 27 or 74 and freeze the choice until sync loss. No fast partial sync. 164 LT5 uses an experimental 8/37 degree split inferred from diagram 0984; 165 GSX1400 uses a near-midpoint split from the MTune scope. Both 8+1 templates are primary only. No absolute phase or TDC validation. Synthetic tests only.
+
+## 0.1.26 Passive trigger diagnostics
+166 1KRVET uses rusEFI 23 crank (Swift logger 1165) and an estimated 3+1 cam sequence (logger 1689). 167 DSM/ECC tests only rusEFI 2 rising crank intervals, no mirrored cam inference. 168 K20Z4 tests the documented 12+1 and 4+1 counts with candidate rusEFI 46/67 angles. 169 K6A-YH6 assumes one seven-pulse train per cam rotation on the primary input (MTune 2011/2012); timing ratios are estimates, distinct from rusEFI 50. Relative cycle detection only. No absolute phase or TDC validation. Synthetic tests only.

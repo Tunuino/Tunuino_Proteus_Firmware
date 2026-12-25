@@ -12,6 +12,9 @@ static const wheel profiles[]={
 #include "wheels.inc"
 };
 static const wheel *profile(unsigned id) {
+    if(id==166) id=23; // 1KRVET
+    if(id==167) id=2; // DSM
+    if(id==168) id=46; // K20Z4
     if(id==156) id=61; // Tiida logger 0927
     if(id==157) id=58; // VQ35 crank
     if(id==149) id=44; // Renix conditioned VR
@@ -107,7 +110,9 @@ static void patterned(decoder *d,const wheel *w,uint32_t dt,unsigned kind) {
 // Only the endpoint of a complete train is a Home marker. Existing Home logic
 // still requires a second marker at exactly the same tooth after 720 degrees.
 static bool cam_marker(decoder *d,const wheel *crank,uint32_t now){
-    const wheel *cam=profile(d->cfg.teeth==143?103:(d->cfg.teeth==138 || d->cfg.teeth==150)?43:67);
+    static const step krSteps[]={{1800,0},{600,0},{2400,0},{2400,0}};
+    static const wheel krCam={4,7200,0,1,0,1,krSteps};
+    const wheel *cam=d->cfg.teeth==166?&krCam:profile(d->cfg.teeth==143?103:(d->cfg.teeth==138 || d->cfg.teeth==150)?43:67);
     if(!d->cam_started){
         d->cam_last=now;d->cam_started=true;return false;
     }
@@ -136,7 +141,7 @@ static void pattern_input(decoder *d,const wheel *w,uint32_t now,bool home,bool 
     }
     if(home && !w->dual) {
         if(!d->candidate) return;
-        if(d->cfg.teeth==138 || d->cfg.teeth==139 || d->cfg.teeth==143 || d->cfg.teeth==150){
+        if(d->cfg.teeth==166 || d->cfg.teeth==168 || d->cfg.teeth==138 || d->cfg.teeth==139 || d->cfg.teeth==143 || d->cfg.teeth==150){
             if(now-d->last<20){trigger_drop(d,TR_AMBIGUOUS);return;}
             if(!cam_marker(d,w,now))return;
         }
@@ -207,13 +212,13 @@ bool trigger_setup(decoder *d,trig_settings cfg) {
     }
     if(cfg.missing==255){
         if((cfg.teeth==154 && cfg.crank!=VR1 && cfg.crank!=VR2) ||
-           ((cfg.teeth==156 || cfg.teeth==157) && cfg.home)){
+           ((cfg.teeth==167 || cfg.teeth==156 || cfg.teeth==157) && cfg.home)){
             d->report.fault=TR_CONFIG;return false;
         }
         if(cfg.teeth==149 && (!cfg.home || (cfg.crank!=VR1 && cfg.crank!=VR2))){
             d->report.fault=TR_CONFIG;return false;
         }
-        if((cfg.teeth==162 || cfg.teeth==138 || cfg.teeth==139 || cfg.teeth==143 || (cfg.teeth>=150 && cfg.teeth<=152)) && !cfg.home){
+        if((cfg.teeth==166 || cfg.teeth==168 || cfg.teeth==162 || cfg.teeth==138 || cfg.teeth==139 || cfg.teeth==143 || (cfg.teeth>=150 && cfg.teeth<=152)) && !cfg.home){
             d->report.fault=TR_CONFIG;return false;
         }
         const wheel *w=profile(cfg.teeth);

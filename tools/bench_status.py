@@ -79,6 +79,7 @@ SOURCES = ("OFF", "D1", "D2", "D3", "D4", "D5", "D6", "VR1", "VR2")
 
 
 PATTERNS = {
+    "1KRVET":166, "DSM_CRANK":167, "K20Z4":168, "K6A_YH6":169,
     "LS_1X":162, "LS_CRANK":163, "LT5_CRANK":164, "GSX1400_CRANK":165,
     "MITSU_42_RPM":158, "MITSU_42_INV_RPM":159, "6G72_RPM":160, "VQ30_CRANK":161,
     "YJ_VR":154, "OM501_CRANK":155, "TIIDA_16":156, "VQ35_CRANK":157,
@@ -194,7 +195,7 @@ PATTERNS = {
     "NISSAN_VK56DE_CAM": 102,
     "CHRYSLER_PHASER_v6": 103,
 }
-DUAL = {162,150,151,152,149,143,138,139,129,130,131,132,134,128,125,122,123,124,1, 3, 15, 16, 19, 31, 36, 37, 40, 49, 54, 63, 64}
+DUAL = {166,168,162,150,151,152,149,143,138,139,129,130,131,132,134,128,125,122,123,124,1, 3, 15, 16, 19, 31, 36, 37, 40, 49, 54, 63, 64}
 OPTIONAL_HOME = {140,135,136,137,126,127,121,110, 112, *range(113,121), 2, 5, 10, 12, 21, 23, 26, 27, 32, 33, 38, 44, 45, 46, 53, 55, 57, 58, 61, 62, 68, 70, 71, 72, 74, 75, 76, 77, 80, 84, 87, 92, 93, 94, 96, 100, 101}
 
 def angle10(value):
@@ -327,6 +328,8 @@ if __name__ == "__main__":
         parser.error("Select a wheel explicitly")
     with serial.Serial(args.port, 115200, timeout=2, write_timeout=2) as device:
         version, uid, counters = inspect(device)
+        if PATTERNS.get(args.pattern,0)>=166 and tuple(map(int,version.split("."))) < (0,1,26):
+            parser.error("This profile requires firmware 0.1.26")
         if PATTERNS.get(args.pattern,0)>=162 and tuple(map(int,version.split("."))) < (0,1,25):
             parser.error("This profile requires firmware 0.1.25")
         if PATTERNS.get(args.pattern,0)>=158 and tuple(map(int,version.split("."))) < (0,1,24):

@@ -270,9 +270,9 @@ static void paired_tests(void){
     const unsigned k20[]={0,300,600,900,1200,1500,1800,2100,2400,2700,3000,3300,3400};
     const unsigned nbCam[]={0,3190,3600},kCam[]={0,1800,3600,5400,5950};
     const unsigned old[]={0,1000,1800,2800,3600,4600,5400,6400};
-    for(unsigned variant=0;variant<3;variant++){
-        unsigned id=variant==2?150:138+variant;
-        unsigned n=id!=139?8:26,m=id!=139?3:5;
+    for(unsigned variant=0;variant<4;variant++){
+        unsigned id=variant==3?168:variant==2?150:138+variant;
+        unsigned n=(id!=139 && id!=168)?8:26,m=(id!=139 && id!=168)?3:5;
         for(unsigned shift=25;shift<300;shift+=50){
             decoder d;
             trig_settings cfg={.crank=D1,.teeth=id,.missing=255};
@@ -283,7 +283,7 @@ static void paired_tests(void){
                 unsigned i=0,j=0;
                 while(i<n || j<m){
                     unsigned a=i==n?7200:id==150?old[i]:id==138?nb[i]:k20[i%13]+3600*(i/13);
-                    unsigned b=j==m?7200:shift+(id!=139?nbCam[j]:kCam[j]);
+                    unsigned b=j==m?7200:shift+((id!=139 && id!=168)?nbCam[j]:kCam[j]);
                     if(a<b){trigger_edge(&d,base+a*10,false);i++;}
                     else{
                         if(cycle<6)trigger_edge(&d,base+b*10,true);
@@ -566,7 +566,50 @@ static void gm_suzuki(void){
     }
     puts("PASS: LS variants and mixed rejection, Home loss, LT5 and GSX1400");
 }
+static void kr_dsm_yh6(void){
+    decoder d;
+    trig_settings cfg={.crank=D1,.teeth=166,.missing=255};
+    assert(!trigger_setup(&d,cfg));cfg.home=D2;
+    for(unsigned bad=0;bad<2;bad++){
+        assert(trigger_setup(&d,cfg));
+        uint32_t t=UINT_MAX-55000;
+        for(unsigned lap=0;lap<8;lap++){
+            for(unsigned k=0;k<72;k++){
+                unsigned p=k%36;
+                if(p!=12 && p!=13 && p!=30 && p!=31 && p!=33 && p!=34)
+                    trigger_edge(&d,t,false);
+                if(lap<6 && (k==0 || k==(bad?12:18) || k==24 || k==48))
+                    trigger_edge(&d,t+440,true);
+                t+=1000;
+            }
+            if(lap==5)assert(d.report.rpm==1667 && d.report.phase==!bad);
+        }
+        assert(!d.report.phase);
+    }
+    const unsigned dt[][8]={{7500,2100,2000,11900,2000,2000,2000,6500},
+                             {7000,3500,13500,7000,17000,7000,17000}};
+    for(unsigned m=0;m<2;m++){
+        cfg.teeth=m?169:167;cfg.home=D2;
+        assert(!trigger_setup(&d,cfg));cfg.home=0;
+        unsigned n=8-m;
+        for(unsigned start=0;start<n;start++)for(unsigned bad=0;bad<2;bad++){
+            assert(trigger_setup(&d,cfg));
+            uint32_t t=UINT_MAX-15000;
+            trigger_edge(&d,t,false);
+            for(unsigned k=0;k<5*n;k++){
+                t+=dt[m][(start+k)%n];
+                trigger_edge(&d,t,false);
+                if(bad && k%n==1)trigger_edge(&d,t+400,false);
+            }
+            assert(d.report.sync==!bad && d.report.phase==(m && !bad));
+            if(!bad)assert(d.report.rpm==1667);
+            trigger_tick(&d,t+600000);assert(!d.report.sync && !d.report.phase);
+        }
+    }
+    puts("PASS: 1KRVET paired tracks, DSM crank, K6A-YH6 and dropout");
+}
 int main(void) {
+    kr_dsm_yh6();
     gm_suzuki();
     scope_primary();
     primary_only();
