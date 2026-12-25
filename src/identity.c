@@ -65,7 +65,7 @@ int identity_feed(parser_t *s,uint8_t byte,const uint8_t uid[12],uint8_t out[RES
     body[9]=1; // Proteus
     body[10]=1; // F427
     body[12]=7; // PCB 0.7
-    body[14]=1; body[15]=19; // firmware 0.1.19
+    body[14]=1; body[15]=20; // firmware 0.1.20
     memcpy(body+16,"TN01",4); // advertises optional query
     if(trig) {
         memset(body,0,32);

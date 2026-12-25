@@ -31,6 +31,21 @@ static bool fits(const decoder *d,const wheel *w,unsigned i,uint32_t dt,unsigned
 static unsigned home_count(const wheel *w) {
     return (7200/w->cycle)*w->count;
 }
+static bool adaptive(unsigned id) { return id>=144 && id<=147; }
+// Rotate the search window until the close pair straddles the expected
+// regular tooth. Freeze the inferred geometry until loss of sync.
+static bool split_pitch(decoder *d,unsigned n) {
+    unsigned pitch=3600/(n-1);
+    bool before=d->cfg.teeth==144 || d->cfg.teeth==147;
+    unsigned shortIndex=before?n-1:0, longIndex=before?n-2:1;
+    uint64_t scaled=(uint64_t)d->intervals[(d->slots+shortIndex)%n]*3600;
+    if(scaled*20<(uint64_t)pitch*d->sum || scaled*5>(uint64_t)pitch*d->sum*2) return false;
+    unsigned gap=(scaled+d->sum/2)/d->sum;
+    for(unsigned i=0;i<n;i++) d->spans[i]=pitch;
+    d->spans[shortIndex]=gap;
+    d->spans[longIndex]=pitch-gap;
+    return true;
+}
 static void patterned(decoder *d,const wheel *w,uint32_t dt,unsigned kind) {
     unsigned n=w->count;
     if(d->candidate && !fits(d,w,d->regular,dt,kind,d->normal)){
@@ -47,6 +62,9 @@ static void patterned(decoder *d,const wheel *w,uint32_t dt,unsigned kind) {
     if(++d->regular<n) {
         if(d->report.sync) d->report.tooth=d->regular;
         return;
+    }
+    if(!d->candidate && adaptive(d->cfg.teeth) && !split_pitch(d,n)){
+        d->regular=n-1;return;
     }
     for(unsigned i=0;i<n;i++) {
         unsigned j=(d->slots+i)%n;
@@ -183,7 +201,7 @@ bool trigger_setup(decoder *d,trig_settings cfg) {
             for(unsigned i=0;i<w->count;i++) d->spans[i]=3600/n;
             d->spans[cfg.extra-gap-1]*=gap+1;
             d->spans[w->count-1]*=gap+1;
-        }else if(w && !w->steps){
+        }else if(w && !w->steps && !adaptive(cfg.teeth)){
             unsigned pitch=3600/(w->count-1),gap=cfg.extra;
             if(!gap || gap>=pitch || (gap>pitch/2?2*gap-pitch:pitch-2*gap)*6<pitch){
                 d->report.fault=TR_CONFIG;return false;

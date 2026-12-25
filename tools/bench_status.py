@@ -79,6 +79,7 @@ SOURCES = ("OFF", "D1", "D2", "D3", "D4", "D5", "D6", "VR1", "VR2")
 
 
 PATTERNS = {
+    "AUTO_3_BEFORE":144, "LOTUS_6_AFTER":145, "YAMAHA_4_AFTER":146, "YAMAHA_4_BEFORE":147,
     "HIGH_COMPRESSION":140, "RX8_36":141, "3A92_CRANK":142, "WRANGLER_06":143,
     "RENIX_EVEN":135, "MINI_SPI_SYM":136, "TDI_SYM":137,
     "NB_70_110_CAM":138, "K20A2_CAM":139,
@@ -321,6 +322,8 @@ if __name__ == "__main__":
         parser.error("Select a wheel explicitly")
     with serial.Serial(args.port, 115200, timeout=2, write_timeout=2) as device:
         version, uid, counters = inspect(device)
+        if PATTERNS.get(args.pattern,0)>=144 and tuple(map(int,version.split("."))) < (0,1,20):
+            parser.error("This profile requires firmware 0.1.20")
         if PATTERNS.get(args.pattern,0)>=140 and tuple(map(int,version.split("."))) < (0,1,19):
             parser.error("This profile requires firmware 0.1.19")
         if PATTERNS.get(args.pattern,0)>=135 and tuple(map(int,version.split("."))) < (0,1,18):

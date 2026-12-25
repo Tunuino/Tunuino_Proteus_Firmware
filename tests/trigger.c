@@ -361,7 +361,38 @@ static void logger_tests(void){
     }
     puts("PASS: RX8, 3A92, Wrangler paired logger geometry and cross rejection");
 }
+static void check_split(void) {
+    for(unsigned id=144;id<=147;id++){
+        unsigned n=id==144?4:id==145?7:5, pitch=36000/(n-1);
+        bool before=id==144 || id==147;
+        decoder d;
+        trig_settings cfg={.crank=D1,.teeth=id,.missing=255,.home=D2};
+        assert(!trigger_setup(&d,cfg));
+        cfg.home=0;
+        for(unsigned start=0;start<n;start++) for(unsigned mode=0;mode<4;mode++){
+            uint32_t t=UINT_MAX-9000;
+            assert(trigger_setup(&d,cfg));
+            trigger_edge(&d,t,false);
+            unsigned gap=pitch/(mode==1?2:mode==2?30:4);
+            for(unsigned k=0;k<4*n;k++){
+                unsigned j=(k+start)%n;
+                unsigned dt=j==0?(before?pitch-gap:gap):j==1?(before?gap:pitch-gap):pitch;
+                if(mode==3) dt=pitch;
+                t+=dt;
+                trigger_edge(&d,t,false);
+                assert(!d.report.phase);
+                if(k+1<2*n || mode!=0) assert(!d.report.sync);
+            }
+            if(mode==0){
+                assert(d.report.sync && d.report.rpm==1667);
+                trigger_edge(&d,t+50,false);
+                assert(!d.report.sync);
+            }
+        }
+    }
+}
 int main(void) {
+    check_split();
     compression_tests();
     logger_tests();
     symmetry_tests();
