@@ -14,7 +14,7 @@ def feed(data):
             replies.append(response.raw)
     return replies
 request=frame(b"TUNUINO?")
-body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,37])+b'TN01'+uid
+body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,38])+b'TN01'+uid
 expected=frame(body)
 for i in range(len(request)):
     bad=bytearray(request)
@@ -48,14 +48,14 @@ for i in range(len(stat)):
     bad=bytearray(stat)
     bad[i]^=1
     assert not feed(bad)
-assert inspect_board(BenchPort())==("0.1.37",uid.hex().upper(),(0,3,4))
+assert inspect_board(BenchPort())==("0.1.38",uid.hex().upper(),(0,3,4))
 assert feed(info+request)==[frame(b"TNINFO01"+bytes(6)+bytes([15])+bytes(5)+uid),expected]
 print("PASS: TNSTAT01 counters, damaged frames, UID and bench client")
 
 import urllib.request, hmac
 for filename in ('sha256.c','sha256.h'):
     urllib.request.urlretrieve('https://raw.githubusercontent.com/B-Con/crypto-algorithms/cfbde48414baacf51fc7c74f275190881f037d32/'+filename,filename)
-subprocess.run(["cc","-Wall","-Wextra","-Werror","-fPIC","-shared","-I.","sha256.c","-Inotes","-Iboot","notes/notes.c","config/engine.c","config/maps.c","config/schedule.c","tests/notes.c","boot/package.c","-o","notes.so"],check=True)
+subprocess.run(["cc","-Wall","-Wextra","-Werror","-fPIC","-shared","-I.","sha256.c","-Inotes","-Iboot","notes/notes.c","config/engine.c","config/maps.c","config/schedule.c","inputs/timed.c","tests/notes.c","boot/package.c","-o","notes.so"],check=True)
 notes=c.CDLL(str(pathlib.Path("notes.so").resolve()))
 notes.setup()
 tick=0
@@ -271,6 +271,36 @@ for bad in (dict(dead_us=120000),dict(dwell_us=0),dict(flow_cc_min=1),dict(lambd
     try:preview(**bad)
     except ValueError:pass
     else:raise AssertionError(bad)
+sim=c.c_uint32.in_dll(notes,"sim_now")
+target=c.c_uint32.in_dll(notes,"sim_compare")
+def timer(mode,**changes):
+    return cylinder_status(CylinderPort(),uid.hex(),cal(900),[1,3,4,2],4,None,dict(cfg,**changes),mode)
+sim.value=0
+assert timer(1)["timer"]=="running"
+try:timer(1)
+except ValueError:pass
+else:raise AssertionError("running plan replaced")
+sim.value=target.value+101
+notes.TIM2_IRQHandler()
+assert timer(2)["timer"]=="late"
+sim.value=0
+assert timer(1)["timer"]=="running"
+notes.timed_cancel()
+assert timer(2)["timer"]=="sync_lost"
+notes.sim_anchor()
+for base in (0xfffff000,):
+    sim.value=base
+    assert timer(1,advance_cdeg=[0]*4)["timer"]=="running"
+    times=[]
+    for step in range(16):
+        times.append((target.value-base)&0xffffffff)
+        sim.value=target.value+3
+        notes.TIM2_IRQHandler()
+        status=timer(2)
+        if status["timer"]!="running":break
+    assert status==dict(timer="done",executed=16,total=16,max_late_us=3,sync_state=2),status
+    assert times==sorted(times) and len(times)<16 and 120000 in times,times
+print("PASS: TIM2 simulated rollover, simultaneous events, cancellation, busy and latency")
 notes.fake_edge(4500,0,1)
 assert preview()=="720 degree phase required"
 notes.fake_edge(4500,1,0)

@@ -24,3 +24,9 @@ void fake_edge(unsigned angle,unsigned phase,unsigned sync){
     r=(trig_report){.angle10=angle,.phase=phase,.sync=sync,.rpm=1000,.enabled=true};
     tdc_snapshot(&r);
 }
+
+#include "../inputs/timed.h"
+void sim_anchor(void){
+    trig_report r={.enabled=true,.sync=true,.phase=true,.rpm=1000};
+    timed_edge(0xfffff000u,&r);
+}

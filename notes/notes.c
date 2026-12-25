@@ -1,3 +1,4 @@
+#include "../inputs/timed.h"
 #include "../config/schedule.h"
 #include "notes.h"
 #include "../config/engine.h"
@@ -119,8 +120,12 @@ static int cylinder_query(uint8_t *b){
             if(e.type==PISTON_4_STROKE && !s->phase)plan[0]=1;
             else if(!schedule_preview(b+100,plan,&e,s,offset,flip))return 0;
         }
+        unsigned timed=b[99];
+        if(timed>2)return 0;
+        if(timed==1 && plan[0]==2 && !timed_start(plan,s,e.type==PISTON_4_STROKE))return 0;
         memcpy(b+36,plan,408);
         memset(b+444,0,NOTE_BODY-444);
+        if(timed)timed_status(b+444);
         return 4;
     }
     memset(b+36,0,NOTE_BODY-36);

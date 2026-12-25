@@ -235,7 +235,7 @@ def schedule_payload(cfg):
     return struct.pack(">9I4B",*(cfg[k] for k in fields),
                        ("start","center","end").index(cfg["reference"]),len(x),len(y),0)+struct.pack(">%di"%len(values),*values)
 
-def cylinder_status(port,uid,record,order,stroke,angles=None,preview=None):
+def cylinder_status(port,uid,record,order,stroke,angles=None,preview=None,timed=0):
     if stroke not in (2,4) or not 1<=len(order)<=12 or order[0]!=1 or sorted(order)!=list(range(1,len(order)+1)):
         raise ValueError("Invalid firing order or stroke")
     if angles is not None and (len(angles)!=len(order) or angles[0]!=0 or sorted(set(angles))!=angles or angles[-1]>=stroke*18000):
@@ -244,13 +244,18 @@ def cylinder_status(port,uid,record,order,stroke,angles=None,preview=None):
     cmd=b"TNCYGET1"+serial+bytes(4)+record+bytes([int(stroke==2),len(order),int(angles is not None)])+bytes(order).ljust(12,bytes(1))
     if angles is not None: cmd+=struct.pack(">"+str(len(order))+"I",*angles)
     if preview is not None:
-        cmd=b"TNSCGET1"+cmd[8:].ljust(92,bytes(1))+schedule_payload(preview)
+        cmd=b"TNSCGET1"+cmd[8:].ljust(91,bytes(1))+bytes([timed])+schedule_payload(preview)
     port.write(frame(cmd.ljust(2056,bytes(1))))
     packet=port.read(2062)
     if len(packet)!=2062 or frame(packet[2:-4])!=packet or packet[2:22]!=(b"TNSCLIN1" if preview is not None else b"TNCYLIN1")+serial or packet[26:38]!=record:
         raise ValueError("Cylinder reference unavailable")
     state,last,nxt=packet[38:41]
-    if state==0:return "No synchronized edge"
+    if timed:
+        code,done,total,_,peak=struct.unpack_from(">4BI",packet,446)
+        if code>5 or done>total or total>48:raise ValueError("Invalid timer status")
+        return dict(timer=("idle","running","done","sync_lost","late","bad_pair")[code],
+                    executed=done,total=total,max_late_us=peak,sync_state=state)
+    if state==0:return "No synchronized edge" 
     if state==1:return "720 degree phase required"
     if preview is not None:
         if state!=2 or last!=4*len(order):raise ValueError("Invalid preview")
@@ -323,7 +328,9 @@ if __name__ == "__main__":
     parser.add_argument("--stroke",type=int,choices=(2,4))
     parser.add_argument("--tdc-cdeg",type=int,nargs="+")
     parser.add_argument("--schedule-json",help="Passive cycle preview with explicit simulated inputs")
+    parser.add_argument("--timer-test",action="store_true",help="Run one virtual cycle on TIM2 without pin outputs")
     args = parser.parse_args()
+    if args.timer_test and not args.schedule_json:parser.error("--timer-test requires --schedule-json")
     preview=None
     if args.schedule_json:
         import json
@@ -436,6 +443,7 @@ if __name__ == "__main__":
             print("Snapshot ms, raw ADC counts, logic levels and barometer:", read_inputs(device))
         if tuple(map(int, version.split("."))) >= (0,1,9):
             print("Calibrated snapshot:", read_calibration(device))
+        if args.timer_test and tuple(map(int,version.split(".")))<(0,1,38):parser.error("Requires firmware 0.1.38")
         if preview is not None and tuple(map(int,version.split(".")))<(0,1,37):parser.error("Requires firmware 0.1.37")
         if args.firing_order and tuple(map(int,version.split(".")))<(0,1,35):parser.error("Requires firmware 0.1.35")
         if tuple(map(int, version.split("."))) >= (0,1,10):
@@ -458,5 +466,18 @@ if __name__ == "__main__":
                 print(trigger_status(device, args))
                 if args.first_tooth_btdc is not None:
                     print(tdc_status(device,args.first_tooth_btdc,args.flip_cycle))
-                    if args.firing_order:print(cylinder_status(device,uid,record,args.firing_order,args.stroke,args.tdc_cdeg,preview))
+                    if args.firing_order:
+                        def query(mode):
+                            return cylinder_status(device,uid,record,args.firing_order,args.stroke,args.tdc_cdeg,preview,mode)
+                        if not args.timer_test:print(query(0))
+                        else:
+                            result=query(1)
+                            print(result)
+                            if result["sync_state"]!=2:continue
+                            for attempt in range(100):
+                                if result["timer"]!="running":break
+                                time.sleep(.05)
+                                result=query(2)
+                            print(result)
+                            break
         print("Uptime ms: %d  Queries: %d  CRC errors: %d" % counters)

@@ -1,3 +1,4 @@
+#include "timed.h"
 #include "stm32f4xx.h"
 #include "trigger.h"
 
@@ -16,6 +17,7 @@ static void irq(void) {
     uint32_t next=(head+1)&127;
     if(next==tail || (bits&(bits-1))) {
         EXTI->IMR&=~mask;
+        timed_cancel();
         fault=next==tail?TR_OVERFLOW:TR_AMBIGUOUS;
         return;
     }
@@ -37,6 +39,7 @@ void capture_init(void) {
     TIM2->ARR=0xffffffff;
     TIM2->EGR=TIM_EGR_UG;
     TIM2->CR1=TIM_CR1_CEN;
+    timed_init();
     NVIC_SetPriority(EXTI9_5_IRQn,5);
     NVIC_SetPriority(EXTI15_10_IRQn,5);
     NVIC_EnableIRQ(EXTI9_5_IRQn);
@@ -62,6 +65,7 @@ bool capture_configure(trig_settings cfg) {
     EXTI->FTSR&=~mask;
     EXTI->PR=mask;
     head=tail=fault=0;
+    timed_cancel();
     dec=next;
     home_bit=route(cfg.home,trigger_edges(cfg,true));
     cam_bit=0;
@@ -103,6 +107,7 @@ const trig_report *capture_poll(void) {
     __set_PRIMASK(saved);
     if(reason)trigger_drop(&dec,reason);
     else if(!pending)trigger_tick(&dec,now);
+    timed_edge(dec.last,&dec.report);
     return &dec.report;
 }
 
