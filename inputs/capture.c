@@ -85,16 +85,21 @@ const trig_report *capture_poll(void) {
         if(cam) audi_input(&dec,t,2);
         else trigger_sample(&dec,t,home,falling);
     }
+    // Snapshot the queue boundary atomically. Never replay a stale tail after loss.
+    uint32_t saved=__get_PRIMASK();
+    __disable_irq();
     uint32_t now=TIM2->CNT;
-    if(fault) {
-        uint8_t reason=fault;
+    unsigned reason=fault;
+    if(!reason && tail!=head)reason=TR_OVERFLOW;
+    if(reason){
         tail=head;
-        trigger_drop(&dec,reason);
         fault=0;
         EXTI->PR=mask;
         EXTI->IMR|=mask;
-    } else if(tail==head) trigger_tick(&dec,now);
-    else trigger_drop(&dec,TR_OVERFLOW);
+    }
+    __set_PRIMASK(saved);
+    if(reason)trigger_drop(&dec,reason);
+    else trigger_tick(&dec,now);
     return &dec.report;
 }
 

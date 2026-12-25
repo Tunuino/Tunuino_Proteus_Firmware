@@ -318,7 +318,7 @@ bool trigger_setup(decoder *d,trig_settings cfg) {
 }
 void trigger_drop(decoder *d,enum trig_fault why) {
     trig_report r=d->report;
-    if(r.sync || r.phase) r.losses++;
+    if(r.sync || r.phase || r.rpm) r.losses++;
     r.rpm=r.period=r.tooth=0;
     r.phase=r.sync=false;
     r.fault=why;
@@ -649,7 +649,26 @@ static void compression_input(decoder *d,uint32_t now,bool home){
 
 // Position of the most recent matched edge. Zero is the reference preceding
 // Home when a separate single Home pulse establishes the cycle.
+// Same-input debounce only. Different channels may legitimately be close.
+static bool accept_input(decoder *d,uint32_t now,unsigned channel){
+    unsigned bit=1u<<channel;
+    if((d->active_inputs&bit) && now-d->accepted_at[channel]<20){
+        d->report.noise++;
+        // Keep the existing isolated-glitch tolerance for generic wheels.
+        if(d->cfg.missing!=255 && !(d->glitches&bit)){
+            d->glitches|=bit;return false;
+        }
+        trigger_drop(d,TR_AMBIGUOUS);return false;
+    }
+    d->active_inputs|=bit;
+    d->glitches&=~bit;
+    d->accepted_at[channel]=now;
+    return true;
+}
 void trigger_sample(decoder *d,uint32_t now,bool home,bool falling) {
+    if(!d->report.enabled || (home && !d->cfg.home))return;
+    if(!d->report.monitor && !(d->cfg.missing==255 && (d->cfg.teeth==124 || d->cfg.teeth==134))
+       && !accept_input(d,now,home))return;
     if(d->report.enabled && (!home || d->cfg.home) &&
        !(trigger_edges(d->cfg,home)&(falling?2u:1u))){
         trigger_drop(d,home?TR_HOME:TR_INTERVAL);return;
@@ -696,6 +715,7 @@ void trigger_sample(decoder *d,uint32_t now,bool home,bool falling) {
 // Audi 5-cylinder: 135 primary edges per index, 270 per cam pulse.
 void audi_input(decoder *d,uint32_t now,unsigned channel){
     if(!d->report.enabled)return;
+    if(channel>2 || !accept_input(d,now,channel))return;
     unsigned n=d->cfg.teeth==134?(d->cfg.extra&255):135;
     trigger_tick(d,now);
     trig_report *r=&d->report;

@@ -24,7 +24,8 @@ typedef struct {
     trig_settings cfg;
     trig_report report;
     uint32_t last,normal,marker,home_time;
-    uint32_t cam_last;
+    uint32_t cam_last,accepted_at[3];
+    unsigned active_inputs,glitches;
     unsigned cam_matches;
     bool cam_started;
     uint32_t intervals[60],sum;

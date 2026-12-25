@@ -2,6 +2,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <limits.h>
+#include "recovery.h"
 
 static void rev(decoder *d,uint32_t *t,unsigned us,bool home) {
     for(unsigned i=0;i<d->cfg.teeth-d->cfg.missing;i++) {
@@ -1000,5 +1001,6 @@ int main(void) {
     assert(!trigger_setup(&d,cfg));
     cfg.home=OFF;
     assert(!trigger_setup(&d,cfg));
+    recovery_summary();
     puts("PASS: Proteus D1 monitor, 60-2, 36-1, cam wheel, even wheel, home, timeout, lost sync, rollover");
 }
