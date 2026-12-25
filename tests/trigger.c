@@ -608,7 +608,44 @@ static void kr_dsm_yh6(void){
     }
     puts("PASS: 1KRVET paired tracks, DSM crank, K6A-YH6 and dropout");
 }
+static void primary_candidates(void){
+    const unsigned viper[]={5500,9300,3200},width[]={1400,400,2400,400,3400,400,4400,400};
+    const unsigned suzuki[]={4000,14000,18000,18000,18000};
+    for(unsigned id=170;id<=173;id++){
+        decoder d;
+        trig_settings cfg={.crank=D1,.home=D2,.teeth=id,.missing=255};
+        assert(!trigger_setup(&d,cfg));cfg.home=0;
+        assert(pattern_edges(cfg)==(id==172?3:1));
+        for(unsigned bad=0;bad<2;bad++){
+            unsigned n=id==170?(bad?31:32):id==171?3:id==172?16:5;
+            for(unsigned start=0;start<n;start++){
+                assert(trigger_setup(&d,cfg));
+                uint32_t t=UINT_MAX-15000;
+                trigger_sample(&d,t,false,id==172 && start%2);
+                for(unsigned k=0;k<5*n;k++){
+                    unsigned j=(start+k)%n,dt;
+                    if(id==170)dt=bad?((j==13||j==30)?3500:1000):(j==15?2500:j==31?3500:1000);
+                    else if(id==171)dt=bad?6000:viper[j];
+                    else if(id==172){
+                        unsigned w=bad?400:width[j/2];
+                        dt=j%2?9000-w:w;
+                    }else dt=bad?14400:suzuki[j];
+                    t+=dt;
+                    trigger_sample(&d,t,false,id==172 && j%2==0);
+                    if(bad || k+1<2*n)assert(!d.report.rpm && !d.report.sync && !d.report.phase);
+                }
+                if(!bad){
+                    assert(d.report.rpm==1667 && d.report.sync==(id!=171) && d.report.phase==(id>=172));
+                    trigger_tick(&d,t+600000);
+                    assert(!d.report.rpm && !d.report.sync && !d.report.phase);
+                }
+            }
+        }
+    }
+    puts("PASS: NGC, Viper, LT1 low track, G13B and alternate rejection");
+}
 int main(void) {
+    primary_candidates();
     kr_dsm_yh6();
     gm_suzuki();
     scope_primary();

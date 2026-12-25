@@ -12,6 +12,9 @@ static const wheel profiles[]={
 #include "wheels.inc"
 };
 static const wheel *profile(unsigned id) {
+    if(id==171) id=96; // Viper V10, no cam
+    if(id==172) id=99; // Optispark low-resolution track
+    if(id==173) id=66; // G13B five-pulse cam
     if(id==166) id=23; // 1KRVET
     if(id==167) id=2; // DSM
     if(id==168) id=46; // K20Z4
@@ -212,7 +215,7 @@ bool trigger_setup(decoder *d,trig_settings cfg) {
     }
     if(cfg.missing==255){
         if((cfg.teeth==154 && cfg.crank!=VR1 && cfg.crank!=VR2) ||
-           ((cfg.teeth==167 || cfg.teeth==156 || cfg.teeth==157) && cfg.home)){
+           ((cfg.teeth==171 || cfg.teeth==167 || cfg.teeth==156 || cfg.teeth==157) && cfg.home)){
             d->report.fault=TR_CONFIG;return false;
         }
         if(cfg.teeth==149 && (!cfg.home || (cfg.crank!=VR1 && cfg.crank!=VR2))){
