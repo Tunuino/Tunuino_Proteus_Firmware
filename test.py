@@ -14,7 +14,7 @@ def feed(data):
             replies.append(response.raw)
     return replies
 request=frame(b"TUNUINO?")
-body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,41])+b'TN01'+uid
+body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,42])+b'TN01'+uid
 expected=frame(body)
 for i in range(len(request)):
     bad=bytearray(request)
@@ -48,7 +48,7 @@ for i in range(len(stat)):
     bad=bytearray(stat)
     bad[i]^=1
     assert not feed(bad)
-assert inspect_board(BenchPort())==("0.1.41",uid.hex().upper(),(0,3,4))
+assert inspect_board(BenchPort())==("0.1.42",uid.hex().upper(),(0,3,4))
 assert feed(info+request)==[frame(b"TNINFO01"+bytes(6)+bytes([15])+bytes(5)+uid),expected]
 print("PASS: TNSTAT01 counters, damaged frames, UID and bench client")
 
@@ -358,6 +358,30 @@ notes.tdc_select(key)
 for i in range(1,132):
     assert tdc_io(i,cal(i))==(i+1,cal(i))
 assert note()==(0,b'')
+def outputs_io(seq=0,val=None,fail=False):
+    data=frame((b'TNOCGET1' if val is None else b'TNOCPUT1')+uid+struct.pack('<I',seq)+(val or b'').ljust(2032,bytes(1)))
+    result,out=exchange(data)
+    assert result==2 and frame(out.raw[2:-4])==out.raw
+    assert out.raw[2:10]==(b'TNERROR1' if fail else b'TNOCLIN1')
+    assert not any(out.raw[118:-4])
+    return struct.unpack_from('<I',out.raw,22)[0],out.raw[26:118]
+oc=b'OC01'+bytes(range(32))+bytes([221]*44+[220]*12)
+assert outputs_io()==(132,bytes(92))
+busy.value=1
+outputs_io(132,oc,True)
+busy.value=0
+outputs_io(132,oc[:-1]+bytes([221]),True)
+assert outputs_io(132,oc)==(133,oc)
+assert outputs_io(133,oc)==(133,oc)
+outputs_io(132,oc,True)
+flag.value=1
+outputs_io(133,oc[:-1]+bytes([0]),True)
+flag.value=0
+notes.note_reset()
+assert outputs_io()==(133,oc) and tdc_io()==(133,cal(131))
+for n in range(133,266):assert tdc_io(n,cal(n))==(n+1,cal(n))
+assert outputs_io()==(266,oc)
+print("PASS: output config persistence, stale/busy, idempotency, torn write, TDC isolation and rollover")
 notes.foreign_tdc()
 tdc_io(fail=True)
 print("PASS: TDC journal, idle, revision, reboot, torn write, rollover, foreign flash")
