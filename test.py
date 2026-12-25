@@ -54,7 +54,14 @@ print("PASS: TNSTAT01 counters, damaged frames, UID and bench client")
 
 import urllib.request, hmac
 for filename in ('sha256.c','sha256.h'):
-    urllib.request.urlretrieve('https://raw.githubusercontent.com/B-Con/crypto-algorithms/cfbde48414baacf51fc7c74f275190881f037d32/'+filename,filename)
+    import time
+    for attempt in range(5):
+        try:
+            urllib.request.urlretrieve('https://raw.githubusercontent.com/B-Con/crypto-algorithms/cfbde48414baacf51fc7c74f275190881f037d32/'+filename,filename)
+            break
+        except OSError:
+            if attempt==4:raise
+            time.sleep(2**attempt)
 subprocess.run(["cc","-Wall","-Wextra","-Werror","-fPIC","-shared","-I.","sha256.c","-Inotes","-Iboot","notes/notes.c","config/engine.c","config/maps.c","config/schedule.c","inputs/timed.c","tests/notes.c","boot/package.c","-o","notes.so"],check=True)
 notes=c.CDLL(str(pathlib.Path("notes.so").resolve()))
 notes.setup()
