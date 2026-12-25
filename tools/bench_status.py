@@ -310,6 +310,25 @@ def trigger_status(port, args):
                 reference_us=period, losses=losses, trigger_edges=edges, home_edges=homes)
 
 
+def output_map(port,uid,n):
+    if not 1<=n<=12:raise ValueError("Invalid cylinder count")
+    serial=bytes.fromhex(uid)
+    port.write(frame((b"TNOUTGET"+serial+bytes([n])).ljust(2056,bytes(1))))
+    packet=port.read(2062)
+    if len(packet)!=2062 or frame(packet[2:-4])!=packet or packet[2:26]!=b"TNOUTMAP"+serial+bytes([n,7,0,0]):
+        raise ValueError("Proteus output map unavailable")
+    rows=[]
+    pads=set()
+    cavities=set()
+    for i in range(2*n):
+        cyl,kind,bank,bit,j=packet[26+5*i:31+5*i]
+        if (cyl,kind)!=(1+i//2,i%2) or bank not in b"BCDG" or bit>15 or not 1<=j<=35 or (bank,bit) in pads or j in cavities:
+            raise ValueError("Invalid output mapping")
+        pads.add((bank,bit))
+        cavities.add(j)
+        rows.append((cyl,("IGN" if kind else "LS")+str(cyl),f"P{chr(bank)}{bit}",j))
+    return rows
+
 if __name__ == "__main__":
     import serial
     parser = argparse.ArgumentParser(description=__doc__)
@@ -339,6 +358,8 @@ if __name__ == "__main__":
     parser.add_argument("--schedule-json",help="Passive cycle preview with explicit simulated inputs")
     parser.add_argument("--timer-test",action="store_true",help="Run one virtual cycle on TIM2 without pin outputs")
     parser.add_argument("--continuous-test",action="store_true",help="Track teeth on TIM2 for five seconds, virtual outputs")
+    parser.add_argument("--output-map",type=int,choices=range(1,13),metavar="CYLINDERS",
+                        help="Read Proteus v0.7 cylinder wiring only, without changing settings")
     args = parser.parse_args()
     if args.continuous_test:args.timer_test=True
     if args.timer_test and not args.schedule_json:parser.error("--timer-test requires --schedule-json")
@@ -413,6 +434,13 @@ if __name__ == "__main__":
         parser.error("Select a wheel explicitly")
     with serial.Serial(args.port, 115200, timeout=2, write_timeout=2) as device:
         version, uid, counters = inspect(device)
+        if args.output_map:
+            if tuple(map(int,version.split(".")))<(0,1,41):parser.error("Requires firmware 0.1.41")
+            print("Proteus v0.7 defaults (read only, outputs inhibited)")
+            print("Cylinder  Output  MCU    J102")
+            for c,label,pad,j in output_map(device,uid,args.output_map):
+                print(f"{c:8}  {label:6}  {pad:5}  {j:4}")
+            raise SystemExit(0)
         if PATTERNS.get(args.pattern,0)>=187 and tuple(map(int,version.split("."))) < (0,1,33):
             parser.error("This profile requires firmware 0.1.33")
         if PATTERNS.get(args.pattern,0)==186 and tuple(map(int,version.split("."))) < (0,1,31):

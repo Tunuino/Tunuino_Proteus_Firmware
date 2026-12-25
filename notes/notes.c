@@ -1,6 +1,7 @@
 #include "../inputs/timed.h"
 #include "../config/schedule.h"
 #include "notes.h"
+#include "../config/routes.h"
 #include "../config/engine.h"
 #include "package.h"
 #include <string.h>
@@ -147,6 +148,20 @@ static int cylinder_query(uint8_t *b){
 static int access_request(uint8_t *b) {
     if(!journal(policy,0,2)) { unlocked=0; return 0; }
     int active=policy[24];
+    if(!memcmp(b,"TNOUTGET",8)){
+        unsigned n=b[20];
+        if((active && !unlocked) || !n || n>12)return 0;
+        memset(b+21,0,NOTE_BODY-21);
+        b[21]=7; // v0.7, no actuation or configuration writes
+        for(unsigned i=0;i<2*n;i++){
+            const route_info *r=&routes[i];
+            if(route_slot(r->cylinder,r->ignition*2)!=i)return 0;
+            uint8_t *row=b+24+5*i;
+            row[0]=r->cylinder;row[1]=r->ignition;
+            row[2]=r->bank;row[3]=r->bit;row[4]=r->cavity;
+        }
+        return 5;
+    }
     if(!memcmp(b,"TNCYGET1",8) || !memcmp(b,"TNSCGET1",8))return active && !unlocked?0:cylinder_query(b);
     if(!memcmp(b,"TNTDGET1",8) || !memcmp(b,"TNTDPUT1",8)){
         if(active && !unlocked) return 0;
@@ -214,7 +229,7 @@ int note_feed(uint8_t b,uint32_t now,const uint8_t *uid,uint8_t *out) {
     if(memcmp(body+8,uid,12) || get_be(body+NOTE_BODY)!=image_crc(body,NOTE_BODY)) return -1;
     int ok=access_request(body);
     if(!ok) memset(body+20,0,NOTE_BODY-20);
-    memcpy(body,ok==4?"TNSCLIN1":ok==3?"TNCYLIN1":ok==2?"TNPOLI01":ok?"TNNOTE01":"TNERROR1",8);
+    memcpy(body,ok==5?"TNOUTMAP":ok==4?"TNSCLIN1":ok==3?"TNCYLIN1":ok==2?"TNPOLI01":ok?"TNNOTE01":"TNERROR1",8);
     uint32_t crc=image_crc(body,NOTE_BODY);
     for(unsigned i=0;i<4;i++) body[NOTE_BODY+i]=(uint8_t)(crc>>(24-8*i));
     memcpy(out,packet,NOTE_PACKET);

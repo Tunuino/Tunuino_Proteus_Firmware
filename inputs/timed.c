@@ -1,5 +1,6 @@
 // TIM2 CC1 is interrupt-only. CC1E stays clear. State bits are RAM, never pins.
 #include "timed.h"
+#include "../config/routes.h"
 #ifdef STM32F427xx
 #include "stm32f4xx.h"
 #endif
@@ -60,7 +61,8 @@ static bool calculate(const trig_report *r){
     for(unsigned i=0;i<image[1];i++){
         const uint8_t *p=image+24+8*i;
         if(p[5]&1)continue;
-        unsigned k=(p[4]-1)*2+p[5]/2;
+        unsigned k=route_slot(p[4],p[5]);
+        if(k>=2u*engine.cylinders)return false;
         prediction[k].start=edge+be(p);
         prediction[k].width=be(image+(p[5]?12:8));
     }
@@ -187,8 +189,9 @@ bool timed_start(const uint8_t *plan,const trig_report *r,bool phase){
     for(unsigned i=0;i<plan[1];i++){
         const uint8_t *p=plan+24+8*i;
         unsigned cyl=p[4],kind=p[5];
-        if(!cyl || cyl>12 || kind>3)return false;
-        uint32_t bit=1u<<(2*(cyl-1)+kind/2),dt=be(p);
+        unsigned slot_id=route_slot(cyl,kind);
+        if(slot_id>=24)return false;
+        uint32_t bit=1u<<slot_id,dt=be(p);
         if(dt>=2*period || ((active&bit)!=0)!=(bool)(kind&1))return false;
         active^=bit;
         if(!(kind&1) && dt<=elapsed+100)moved|=bit;

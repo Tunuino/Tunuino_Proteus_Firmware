@@ -14,7 +14,7 @@ def feed(data):
             replies.append(response.raw)
     return replies
 request=frame(b"TUNUINO?")
-body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,40])+b'TN01'+uid
+body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,41])+b'TN01'+uid
 expected=frame(body)
 for i in range(len(request)):
     bad=bytearray(request)
@@ -48,7 +48,7 @@ for i in range(len(stat)):
     bad=bytearray(stat)
     bad[i]^=1
     assert not feed(bad)
-assert inspect_board(BenchPort())==("0.1.40",uid.hex().upper(),(0,3,4))
+assert inspect_board(BenchPort())==("0.1.41",uid.hex().upper(),(0,3,4))
 assert feed(info+request)==[frame(b"TNINFO01"+bytes(6)+bytes([15])+bytes(5)+uid),expected]
 print("PASS: TNSTAT01 counters, damaged frames, UID and bench client")
 
@@ -235,6 +235,14 @@ class CylinderPort:
         assert state==2
         self.packet=reply.raw
     def read(self,count):return self.packet
+from tools.bench_status import output_map
+notes.fake_edge(0,0,0)
+for size in range(1,13):
+    mapping=output_map(CylinderPort(),uid.hex(),size)
+    assert len(mapping)==2*size
+    assert [row[3] for row in mapping]==[3,35,15,34,4,22,16,33,5,32,6,31,7,30,19,29,8,28,20,27,9,26,21,25][:2*size]
+assert mapping[4:6]==[(3,"LS3","PG10",4),(3,"IGN3","PC9",22)]
+print("PASS: output routing 1-12 cylinders, no sync, all J102 positions")
 def cy(angle,phase=1,sync=1,order=[1,3,4,2],stroke=4,angles=None):
     notes.fake_edge(angle,phase,sync)
     return cylinder_status(CylinderPort(),uid.hex(),cal(900),order,stroke,angles)

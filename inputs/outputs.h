@@ -7,10 +7,9 @@
 #if defined(STM32F427xx) || defined(GPIO_MODEL)
 typedef struct {GPIO_TypeDef *port;unsigned pin;} output_pin;
 static const output_pin pins[24]={
-    {GPIOD,7},{GPIOD,4},{GPIOG,9},{GPIOD,3},{GPIOG,10},{GPIOC,9},
-    {GPIOG,11},{GPIOC,8},{GPIOG,12},{GPIOC,7},{GPIOG,13},{GPIOG,8},
-    {GPIOG,14},{GPIOG,7},{GPIOB,4},{GPIOG,6},{GPIOB,5},{GPIOG,5},
-    {GPIOB,6},{GPIOG,4},{GPIOB,7},{GPIOG,3},{GPIOB,8},{GPIOG,2}
+#define ROUTE(c,t,b,p,j) {GPIO##b,p},
+#include "../config/proteus_pins.inc"
+#undef ROUTE
 };
 static uint32_t latched_high;
 static void output_init(void){
