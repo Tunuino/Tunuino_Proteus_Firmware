@@ -258,6 +258,11 @@ def cylinder_status(port,uid,record,order,stroke,angles=None,preview=None,timed=
         if timed in (2,3,4):
             updates,events=struct.unpack_from(">II",packet,454)
             if updates:result.update(teeth=updates,events=events)
+            if packet[462]==1 and updates:
+                def names(offset):
+                    bits=int.from_bytes(packet[offset:offset+3],"big")
+                    return [("IGN" if k%2 else "LS")+str(k//2+1) for k in range(24) if bits&(1<<k)]
+                result.update(mcu_high=names(463),mcu_seen_high=names(466))
         return result
     if state==0:return "No synchronized edge" 
     if state==1:return "720 degree phase required"

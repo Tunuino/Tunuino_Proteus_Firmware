@@ -4,7 +4,7 @@
 // Proteus F427 v0.7. Interleaved LS / IGN, in cylinder order, not firing order.
 // No USB command configures physical pins. Production binding requires a
 // verified harness, active levels and independent hardware shutdown.
-#ifdef STM32F427xx
+#if defined(STM32F427xx) || defined(GPIO_MODEL)
 typedef struct {GPIO_TypeDef *port;unsigned pin;} output_pin;
 static const output_pin pins[24]={
     {GPIOD,7},{GPIOD,4},{GPIOG,9},{GPIOD,3},{GPIOG,10},{GPIOC,9},
@@ -12,15 +12,57 @@ static const output_pin pins[24]={
     {GPIOG,14},{GPIOG,7},{GPIOB,4},{GPIOG,6},{GPIOB,5},{GPIOG,5},
     {GPIOB,6},{GPIOG,4},{GPIOB,7},{GPIOG,3},{GPIOB,8},{GPIOG,2}
 };
-static const uint32_t verified_mask=0;
-static const uint32_t active_low_mask=0;
-static void output_write(unsigned k,bool high){
-    if(k>=24 || !(verified_mask&(1u<<k)))return;
-    output_pin p=pins[k];
-    bool level=high!=((active_low_mask&(1u<<k))!=0);
-    p.port->BSRR=1u<<(p.pin+(level?0:16));
+static uint32_t latched_high;
+static void output_init(void){
+    RCC->AHB1ENR|=RCC_AHB1ENR_GPIOBEN|RCC_AHB1ENR_GPIOCEN|
+                   RCC_AHB1ENR_GPIODEN|RCC_AHB1ENR_GPIOGEN;
+    (void)RCC->AHB1ENR;
+    // Leave reset pin modes intact, including PB4 debug ownership.
 }
+static uint32_t output_sample(void){
+    uint32_t levels=0;
+    for(unsigned k=0;k<24;k++)
+        if(pins[k].port->IDR&(1u<<pins[k].pin))levels|=1u<<k;
+    latched_high|=levels;
+    return levels;
+}
+// Board layer only. No path from simulated maps or USB to physical enables.
+static uint32_t owned;
+static inline void output_shutdown(void){
+    for(unsigned k=0;k<24;k++)if(owned&(1u<<k))
+        pins[k].port->BSRR=1u<<(16+pins[k].pin);
+    owned=0;
+}
+// For an isolated fixture with power independently inhibited. Active-high only.
+static inline bool output_prepare(uint32_t selected){
+    if(owned || !selected || selected>>24 || ((output_sample()|latched_high)&selected)){
+        output_shutdown();return false;
+    }
+    for(unsigned k=0;k<24;k++)if(selected&(1u<<k)){
+        output_pin p=pins[k];
+        if((p.port->MODER>>(2*p.pin))&3u)return false;
+    }
+    for(unsigned k=0;k<24;k++)if(selected&(1u<<k)){
+        output_pin p=pins[k];
+        p.port->BSRR=1u<<(16+p.pin);
+        p.port->OTYPER&=~(1u<<p.pin);
+        p.port->MODER|=1u<<(2*p.pin);
+    }
+    owned=selected;
+    return true;
+}
+static inline bool output_fixture_write(unsigned k,bool high){
+    if(k>=24 || !(owned&(1u<<k))){output_shutdown();return false;}
+    output_pin p=pins[k];
+    if(((p.port->MODER>>(2*p.pin))&3u)!=1){output_shutdown();return false;}
+    p.port->BSRR=1u<<(p.pin+(high?0:16));
+    return true;
+}
+// TIM2 diagnostics are always virtual even when the board layer is present.
+static void output_write(unsigned k,bool high){(void)k;(void)high;}
 #else
+static uint32_t latched_high;
+static uint32_t output_sample(void){return 0;}
 uint32_t sim_pins;
 static void output_write(unsigned k,bool high){
     if(high)sim_pins|=1u<<k;

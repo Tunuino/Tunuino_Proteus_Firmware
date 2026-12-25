@@ -2,6 +2,9 @@
 #include "timed.h"
 #ifdef STM32F427xx
 #include "stm32f4xx.h"
+#endif
+#include "outputs.h"
+#ifdef STM32F427xx
 static unsigned lock(void){unsigned key=__get_PRIMASK();__disable_irq();return key;}
 static void release(unsigned key){__set_PRIMASK(key);}
 static uint32_t clock_us(void){return TIM2->CNT;}
@@ -15,6 +18,8 @@ static void compare(uint32_t t){
 }
 void timed_init(void){
     disable_compare();
+    output_init();
+    output_sample();
     NVIC_SetPriority(TIM2_IRQn,5);
     NVIC_EnableIRQ(TIM2_IRQn);
 }
@@ -41,7 +46,7 @@ static uint32_t be(const uint8_t *p){
 static void finish(unsigned result);
 void timed_cancel(void);
 #include "../config/schedule.h"
-#include "outputs.h"
+
 typedef struct { uint32_t start,width,stop; } slot;
 static slot slots[24],prediction[24];
 static struct engine_settings engine;
@@ -204,6 +209,12 @@ bool timed_start(const uint8_t *plan,const trig_report *r,bool phase){
     return true;
 }
 void timed_status(uint8_t *p){
+    uint32_t levels=output_sample();
+    p[16]=1; // read-only MCU pad sample
+    for(unsigned i=0;i<3;i++){
+        p[17+i]=levels>>(16-8*i);
+        p[20+i]=latched_high>>(16-8*i);
+    }
     unsigned key=lock();
     if(stream && (int32_t)(clock_us()-expiry)<0)expiry=clock_us()+500000;
     for(unsigned i=0;i<4;i++){
