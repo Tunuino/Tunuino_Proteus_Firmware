@@ -1,9 +1,9 @@
-# Tunuino Proteus 0.7 — USB bench bootloader v1 and firmware 0.1.20
+# Tunuino Proteus 0.7 — USB bench bootloader v1 and firmware 0.1.21
 
 Bench development only, STM32F427ZG and 8 MHz HSE. No engine control. Use an isolated board without loads. This changes the flash layout. Never install on a running vehicle. A verified full backup and independent ROM DFU recovery are prerequisites. Hardware testing is pending.
 
 * First installation: only Proteus-F427-v07-first-install.hex combines loader and application. The two ELF and raw component files are for debugging. Do not write app.bin at flash base.
-* Updates: Tunuino-Proteus-0.1.20.firmware is a Tunuino-specific container, incompatible with MaxxECU files.
+* Updates: Tunuino-Proteus-0.1.21.firmware is a Tunuino-specific container, incompatible with MaxxECU files.
 * Sectors 0–1 hold the loader (32 KiB). Sectors 2–4 hold a 512-byte header and up to 97792 bytes of application. The USB loader has no erase operations beyond sector 4. The first-install programmer must avoid mass erase. This does not certify existing calibrations for use with this firmware.
 * The application returns its UID and version via TUNUINO? on CAFE:4001. A framed TUNUINO:BOOT request resets into CAFE:4002 via a one-shot RAM flag. No valid image also selects the loader. USB IDs are for bench use only.
 * In boot mode, send ASCII TNINFO000001 to identify. TNUPDATE followed by little-endian uint32 package size requests staging. Wait for SEND then transfer the package. Wait for READY. Only TNCOMMIT followed by the four CRC bytes from offset 20 initiates programming. Idle timeout before commit is 10 seconds. Success resets the board. Recheck identity after reconnect. CRC32 detects corruption, not authenticity. Use only locally trusted images on an isolated USB connection.
@@ -150,3 +150,6 @@ No fuel, ignition, running indication or actuator control.
 
 ## 0.1.20 Adaptive extra tooth diagnostics
 TNTR profiles 144 Generic 3+1 before, 145 Lotus 6+1 after, 146 Yamaha 4+1 after and 147 Yamaha 4+1 before. Conditioned primary edges only. Infer the split from a full revolution and require a second matching revolution. Accept short intervals from 5 to 40 percent of one pitch. These are engineering guards, not manufacturer specifications. Reference is the regular tooth adjacent to the split, not calibrated TDC. No Home, engine phase or actuation. Synthetic tests only.
+
+## 0.1.21 Passive F11 profiles
+Mira 3 cylinder uses TNTR 6 (rusEFI TT_DAIHATSU_3_CYL). Mira JB uses 148 with the long then short split observed in MTune logger 1167. Accept 24-32% short fraction as a diagnostic filter, distinct from rusEFI 81. Both use a single conditioned cam train on the primary input. Phase means repeating 720 degree index only. 6G75 uses 142 for crank only (logger 1574), no VVT inference. Renix bipolar 149 reuses 44 after VR conditioning (logger 1034), requires VR1 or VR2 plus one separate Home per 720 degrees. No analog polarity detection. No TDC calibration inferred. Synthetic checks only.

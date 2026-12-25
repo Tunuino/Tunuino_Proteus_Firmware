@@ -391,7 +391,45 @@ static void check_split(void) {
         }
     }
 }
+static void mira_renix(void) {
+    const unsigned dt[][5]={{21000,24000,24000,3000,0},{18000,18000,18000,12960,5040},{18000,18000,18000,15000,3000}};
+    decoder d;
+    for(unsigned m=0;m<2;m++)for(unsigned input=0;input<3;input++){
+        unsigned n=input?5:4;
+        for(unsigned start=0;start<n;start++){
+            trig_settings cfg={.crank=D1,.teeth=m?148:6,.missing=255};
+            assert(trigger_setup(&d,cfg));
+            uint32_t t=UINT_MAX-100;
+            trigger_edge(&d,t,false);
+            for(unsigned k=0;k<4*n;k++){
+                t+=dt[input][(k+start)%n];
+                trigger_edge(&d,t,false);
+                if(input!=m || k+1<2*n)assert(!d.report.sync && !d.report.phase);
+            }
+            if(input==m)assert(d.report.sync && d.report.phase && d.report.rpm==1667);
+            trigger_tick(&d,t+600000);
+            assert(!d.report.phase && !d.report.sync);
+        }
+    }
+    trig_settings cfg={.teeth=149,.missing=255,.crank=D1,.home=D2};
+    assert(!trigger_setup(&d,cfg));
+    cfg.crank=VR1;cfg.home=0;assert(!trigger_setup(&d,cfg));
+    cfg.home=D1;assert(trigger_setup(&d,cfg));
+    uint32_t t=0;
+    trigger_edge(&d,t,false);
+    for(unsigned i=0;i<16;i++){
+        if(i==4 || i==8)trigger_edge(&d,t+500,true);
+        for(unsigned j=0;j<20;j++){
+            t+=(j==0 || j==19)?2000:1000;
+            trigger_edge(&d,t,false);
+        }
+        if(i<8 || i>=13)assert(!d.report.phase);
+        if(i==9)assert(d.report.sync && d.report.phase && d.report.rpm==1364);
+    }
+    puts("PASS: Mira cam variants, Renix VR and Home loss");
+}
 int main(void) {
+    mira_renix();
     check_split();
     compression_tests();
     logger_tests();
