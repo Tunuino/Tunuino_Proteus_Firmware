@@ -42,6 +42,9 @@ static int map_valid(const uint8_t *p,unsigned id){
     return 1;
 }
 enum { WB_OFFSET=1768 };
+// Session-only map overrides. Never included in an unrelated flash write.
+static uint8_t staged[3][WB_OFFSET];
+static unsigned pending_maps;
 _Static_assert(WB_OFFSET+WB_SIZE<TEXT_SIZE,"sensor calibration storage");
 static int journal(uint8_t *body,int write,unsigned offset) {
     uint32_t magic=offset==4?0x31434454u:MAGIC;
@@ -79,8 +82,10 @@ static int journal(uint8_t *body,int write,unsigned offset) {
         return 1;
     }
     if(offset==4 && write==20){
-        if(!bundle || timed_busy())return 0;
-        const uint8_t *pages[]={last[-3].text,last[-2].text,last[-1].text};
+        if(timed_busy() || (!bundle && pending_maps!=7))return 0;
+        const uint8_t *pages[3];
+        for(int j=0;j<3;j++)
+            pages[j]=(pending_maps&(1u<<j))?staged[j]:last[j-3].text;
         return maps_restore(pages,body+140);
     }
     if(offset==4 && write>=13 && write<=15){
@@ -179,7 +184,7 @@ void restore_control_maps(void){
         restore_pending=0;
     }
 }
-void note_reset(void) { restore_pending=1;maps_discard();have=issued=unlocked=0; }
+void note_reset(void) { pending_maps=0;restore_pending=1;maps_discard();have=issued=unlocked=0; }
 static int proof(const uint8_t *body) {
     if(!issued) return 0;
     issued=0;
@@ -280,13 +285,35 @@ static int access_request(uint8_t *b) {
         autotune_state(b+84);
         return 11;
     }
+    if(!memcmp(b,"TNSMSET1",8) || !memcmp(b,"TNSMSAV1",8)){
+        unsigned id=b[24],save=b[5]=='A';
+        if(id>2 || (active && !unlocked) || timed_busy())return 0;
+        memmove(b+24,b+25,TEXT_SIZE-1);b[NOTE_BODY-1]=0;
+        if(!map_valid(b+24,id) || !journal(policy,13+id,4) || memcmp(policy+20,b+20,4))return 0;
+        unsigned bit=1u<<id;
+        if(save && (!(pending_maps&bit) || memcmp(staged[id],b+24,WB_OFFSET)))return 0;
+        int same=!memcmp(policy+24,b+24,WB_OFFSET);
+        if(!same && !save){
+            memcpy(staged[id],b+24,WB_OFFSET);
+            pending_maps|=bit;
+            maps_discard();restore_pending=1;
+        }
+        int permanent=same || (save && tdc_idle());
+        if(permanent){
+            if(!same && !journal(b,10+id,4))return 0;
+            pending_maps&=~bit;
+            maps_discard();restore_pending=1;
+        }
+        memmove(b+25,b+24,TEXT_SIZE-1);b[24]=id;
+        return permanent?10:13;
+    }
     if(!memcmp(b,"TNTMGET1",8)||!memcmp(b,"TNTMPUT1",8)){
         unsigned id=b[24],put=b[4]=='P';
         if(id>2 || (active && !unlocked))return 0;
         memmove(b+24,b+25,TEXT_SIZE-1);b[NOTE_BODY-1]=0;
         if(put && (!tdc_idle() || timed_busy() || !map_valid(b+24,id)))return 0;
         if(!journal(b,(put?10:13)+id,4))return 0;
-        if(put){maps_discard();restore_pending=1;}
+        if(put){pending_maps&=~(1u<<id);maps_discard();restore_pending=1;}
         memmove(b+25,b+24,TEXT_SIZE-1);b[24]=id;
         return 10;
     }
@@ -422,7 +449,7 @@ int note_feed(uint8_t b,uint32_t now,const uint8_t *uid,uint8_t *out) {
     if(memcmp(body+8,uid,12) || get_be(body+NOTE_BODY)!=image_crc(body,NOTE_BODY)) return -1;
     int ok=access_request(body);
     if(!ok) memset(body+20,0,NOTE_BODY-20);
-    memcpy(body,ok==12?"TNWBLIN1":ok==11?"TNATLIN1":ok==10?"TNTMLIN1":ok==9?"TNMAPOK1":ok==8?"TNALLIN1":ok==7?"TNOMLIN1":ok==6?"TNOCLIN1":ok==5?"TNOUTMAP":ok==4?"TNSCLIN1":ok==3?"TNCYLIN1":ok==2?"TNPOLI01":ok?"TNNOTE01":"TNERROR1",8);
+    memcpy(body,ok==13?"TNRMLIN1":ok==12?"TNWBLIN1":ok==11?"TNATLIN1":ok==10?"TNTMLIN1":ok==9?"TNMAPOK1":ok==8?"TNALLIN1":ok==7?"TNOMLIN1":ok==6?"TNOCLIN1":ok==5?"TNOUTMAP":ok==4?"TNSCLIN1":ok==3?"TNCYLIN1":ok==2?"TNPOLI01":ok?"TNNOTE01":"TNERROR1",8);
     uint32_t crc=image_crc(body,NOTE_BODY);
     for(unsigned i=0;i<4;i++) body[NOTE_BODY+i]=(uint8_t)(crc>>(24-8*i));
     memcpy(out,packet,NOTE_PACKET);

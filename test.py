@@ -14,7 +14,7 @@ def feed(data):
             replies.append(response.raw)
     return replies
 request=frame(b"TUNUINO?")
-body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,52])+b'TN01'+uid
+body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,53])+b'TN01'+uid
 expected=frame(body)
 for i in range(len(request)):
     bad=bytearray(request)
@@ -48,7 +48,7 @@ for i in range(len(stat)):
     bad=bytearray(stat)
     bad[i]^=1
     assert not feed(bad)
-assert inspect_board(BenchPort())==("0.1.52",uid.hex().upper(),(0,3,4))
+assert inspect_board(BenchPort())==("0.1.53",uid.hex().upper(),(0,3,4))
 assert feed(info+request)==[frame(b"TNINFO01"+bytes(6)+bytes([15])+bytes(5)+uid),expected]
 print("PASS: TNSTAT01 counters, damaged frames, UID and bench client")
 
@@ -701,3 +701,31 @@ assert auto_report()[1]==3
 notes.note_reset()
 assert auto_report()[1]==2
 print("PASS: WB01 persistent calibration, ADC interpolation, stale, rail faults, power loss, map isolation, AutoTune cut, acceleration, sync and disconnect")
+
+# Start from a clean journal for session-only edits.
+notes.setup()
+notes.note_reset()
+def sync_table(cmd,i,revision,table,tag):
+    result,out=exchange(frame(cmd+uid+struct.pack('<IB',revision,i)+table))
+    assert result==2 and frame(out.raw[2:-4])==out.raw and out.raw[2:10]==tag,(cmd,out.raw[:12])
+    if tag!=b'TNERROR1':assert out.raw[26]==i and out.raw[27:-4]==table
+notes.tdc_select(key)
+original=plane(4,4,950)
+change=plane(4,4,1020)
+assert tm(0,0,original)==(1,original)
+busy.value=1
+sync_table(b'TNSMSET1',0,0,change,b'TNERROR1')
+sync_table(b'TNSMSET1',0,1,change,b'TNRMLIN1')
+sync_table(b'TNSMSAV1',0,1,change,b'TNRMLIN1')
+assert tm(0)==(1,original)
+notes.note_reset()
+busy.value=0
+sync_table(b'TNSMSAV1',0,1,change,b'TNERROR1')
+sync_table(b'TNSMSET1',0,1,change,b'TNRMLIN1')
+sync_table(b'TNSMSAV1',0,1,original,b'TNERROR1')
+sync_table(b'TNSMSAV1',0,1,change,b'TNTMLIN1')
+notes.note_reset()
+assert tm(0)==(2,change)
+sync_table(b'TNSMSET1',0,2,change,b'TNTMLIN1')
+assert tm(0)==(2,change)
+print("PASS: staged map, stale revision, idle persistence, readback and disconnect")
