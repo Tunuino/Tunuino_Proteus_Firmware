@@ -232,8 +232,24 @@ def schedule_payload(cfg):
         values+=cfg[name]
     fields=("displacement_cc","map_pa","iat_kelvin","stoich_milli","flow_cc_min",
             "density_mg_ml","dead_us","dwell_us","injection_btdc_cdeg")
-    return struct.pack(">9I4B",*(cfg[k] for k in fields),
-                       ("start","center","end").index(cfg["reference"]),len(x),len(y),0)+struct.pack(">%di"%len(values),*values)
+    live="sensors" in cfg
+    if live:
+        if any(k in cfg for k in ("map_pa","iat_kelvin","dead_us","dwell_us")):
+            raise ValueError("Remove simulated values when using sensors")
+        cfg=dict(cfg,map_pa=0,iat_kelvin=0,dead_us=0,dwell_us=0)
+    payload=struct.pack(">9I4B",*(cfg[k] for k in fields),
+                       ("start","center","end").index(cfg["reference"]),len(x),len(y),int(live))+struct.pack(">%di"%len(values),*values)
+    if not live:return payload
+    spec=cfg["sensors"]
+    av,at,rail=spec["map_av"],spec["iat_at"],spec["map_rail"]
+    if not (1<=av<=11 and 1<=at<=4 and rail in (0,1,2)):raise ValueError("Invalid sensor channel")
+    payload=payload.ljust(872,b"\0")+struct.pack(">4s4B",b"SD01",av-1,at+10,rail,0)
+    for name in ("map_mv_pa","iat_ohm_mk","dead_mv_us","dwell_mv_us"):
+        points=spec[name]
+        if not 2<=len(points)<=16 or any(a[0]>=b[0] for a,b in zip(points,points[1:])):
+            raise ValueError("Invalid axis: "+name)
+        payload+=(struct.pack(">I",len(points))+b"".join(struct.pack(">II",*point) for point in points)).ljust(132,b"\0")
+    return payload
 
 def cylinder_status(port,uid,record,order,stroke,angles=None,preview=None,timed=0):
     if stroke not in (2,4) or not 1<=len(order)<=12 or order[0]!=1 or sorted(order)!=list(range(1,len(order)+1)):
@@ -355,7 +371,7 @@ if __name__ == "__main__":
     parser.add_argument("--firing-order",type=int,nargs="+")
     parser.add_argument("--stroke",type=int,choices=(2,4))
     parser.add_argument("--tdc-cdeg",type=int,nargs="+")
-    parser.add_argument("--schedule-json",help="Passive cycle preview with explicit simulated inputs")
+    parser.add_argument("--schedule-json",help="Cycle calculation with sensor curves or explicit simulated inputs")
     parser.add_argument("--timer-test",action="store_true",help="Run one virtual cycle on TIM2 without pin outputs")
     parser.add_argument("--continuous-test",action="store_true",help="Track teeth on TIM2 for five seconds, virtual outputs")
     parser.add_argument("--output-map",type=int,choices=range(1,13),metavar="CYLINDERS",
@@ -483,6 +499,7 @@ if __name__ == "__main__":
         if tuple(map(int, version.split("."))) >= (0,1,9):
             print("Calibrated snapshot:", read_calibration(device))
         if args.continuous_test and tuple(map(int,version.split(".")))<(0,1,39):parser.error("Requires firmware 0.1.39")
+        if preview is not None and "sensors" in preview and tuple(map(int,version.split(".")))<(0,1,45):parser.error("Live inputs require firmware 0.1.45")
         if args.timer_test and tuple(map(int,version.split(".")))<(0,1,38):parser.error("Requires firmware 0.1.38")
         if preview is not None and tuple(map(int,version.split(".")))<(0,1,37):parser.error("Requires firmware 0.1.37")
         if args.firing_order and tuple(map(int,version.split(".")))<(0,1,35):parser.error("Requires firmware 0.1.35")

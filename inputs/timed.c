@@ -51,12 +51,14 @@ void timed_cancel(void);
 typedef struct { uint32_t start,width,stop; } slot;
 static slot slots[24],prediction[24];
 static struct engine_settings engine;
-static uint8_t inputs[872],image[408];
+static uint8_t inputs[LIVE_PLAN],image[408];
 static unsigned zero,reverse,nslots;
+static bool use_sensors;
 static volatile uint32_t interval,deadline,expiry,updates,executed;
 static volatile bool stream;
 static void service(void);
 static bool calculate(const trig_report *r){
+    if(use_sensors && !schedule_resolve(inputs))return false;
     if(!schedule_preview(inputs,image,&engine,r,zero,reverse))return false;
     for(unsigned i=0;i<image[1];i++){
         const uint8_t *p=image+24+8*i;
@@ -115,7 +117,9 @@ bool continuous_start(const uint8_t *data,const struct engine_settings *e,
                       const trig_report *r,unsigned offset,unsigned flip){
     if(state==RUNNING)return false;
     engine=*e;zero=offset;reverse=flip;
-    memcpy(inputs,data,sizeof inputs);
+    use_sensors=data[39]==1;
+    memcpy(inputs,data,use_sensors?LIVE_PLAN:BASE_PLAN);
+    inputs[39]=0;
     return publish(r,true);
 }
 static void service(void){

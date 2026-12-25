@@ -14,7 +14,7 @@ def feed(data):
             replies.append(response.raw)
     return replies
 request=frame(b"TUNUINO?")
-body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,44])+b'TN01'+uid
+body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,45])+b'TN01'+uid
 expected=frame(body)
 for i in range(len(request)):
     bad=bytearray(request)
@@ -48,7 +48,7 @@ for i in range(len(stat)):
     bad=bytearray(stat)
     bad[i]^=1
     assert not feed(bad)
-assert inspect_board(BenchPort())==("0.1.44",uid.hex().upper(),(0,3,4))
+assert inspect_board(BenchPort())==("0.1.45",uid.hex().upper(),(0,3,4))
 assert feed(info+request)==[frame(b"TNINFO01"+bytes(6)+bytes([15])+bytes(5)+uid),expected]
 print("PASS: TNSTAT01 counters, damaged frames, UID and bench client")
 
@@ -267,6 +267,38 @@ notes.fake_edge(4500,1,1)
 plan=preview()
 pulse=round(100000*500/(287.05*300)/14.7*60000000/500/750)+800
 assert plan["period_us"]==120000 and plan["pulse_us"]==pulse,plan
+# Real electrical channels, separate from the simulated request.
+sensor_cfg=dict(map_av=1,iat_at=1,map_rail=1,map_mv_pa=[[500,50000],[4500,150000]],
+                iat_ohm_mk=[[1000,320000],[3000,280000]],
+                dead_mv_us=[[10000,1000],[14000,600]],dwell_mv_us=[[10000,4000],[14000,2000]])
+live_cfg={k:v for k,v in cfg.items() if k not in ("map_pa","iat_kelvin","dead_us","dwell_us")}
+live_cfg["sensors"]=sensor_cfg
+report=(c.c_uint32*26)()
+report[0]=100
+report[1]=1|(1<<11)|(1<<15)
+report[7],report[18],report[22]=2500,2000,12000
+notes.schedule_sample.argtypes=[c.c_void_p,c.c_uint32]
+notes.schedule_sample.restype=None
+notes.schedule_sample(report,101)
+def real(**updates):
+    return cylinder_status(CylinderPort(),uid.hex(),cal(900),[1,3,4,2],4,None,dict(live_cfg,**updates))
+assert real()==plan
+report[7]=3500
+assert real()==preview(map_pa=125000)
+report[18]=1000
+report[22]=14000
+assert real()==preview(map_pa=125000,iat_kelvin=320,dead_us=600,dwell_us=2000)
+assert real(advance_cdeg=[-600]*4)["events"]!=real()["events"]
+assert real(lambda_milli=[1200]*4)["pulse_us"]<real()["pulse_us"]
+for index,value in [(0,0),(1,0),(6,1),(7,4999),(18,999),(22,16000),(4,1)]:
+    old=report[index];report[index]=value
+    if index==0:notes.schedule_sample(report,501)
+    try:real()
+    except ValueError:pass
+    else:raise AssertionError(("live sensor failure accepted",index))
+    report[index]=old;notes.schedule_sample(report,101)
+notes.schedule_sample(None,0)
+print("PASS: live SD01, MAP/IAT, voltage compensation, maps, stale and invalid sensors")
 ev=plan["events"]
 assert len(ev)==16 and ev==sorted(ev,key=lambda item:item[0])
 assert (115000,1,"dwell_start") in ev and (118000,1,"spark") in ev

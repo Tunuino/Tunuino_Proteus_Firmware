@@ -137,13 +137,19 @@ static int cylinder_query(uint8_t *b){
     uint32_t events[12];
     if(event_angles(&e,events)!=CONFIG_VALID)return 0;
     if(!memcmp(b,"TNSCGET1",8)){
-        uint8_t *plan=b+1100;
+        _Static_assert(100+LIVE_PLAN<=1600 && 1600+408<=NOTE_BODY,"plan bounds");
+        uint8_t *plan=b+1600;
+        unsigned live=b[139];
+        if(live>1)return 0;
+        if(live && b[99]!=4 && b[99]!=2 && !schedule_resolve(b+100))return 0;
+        b[139]=0;
         memset(plan,0,408);
         const trig_report *s=snapshot;
-        if(s && s->enabled && s->sync && s->rpm && s->fault==TR_OK){
+        if((!live || (b[99]!=4 && b[99]!=2)) && s && s->enabled && s->sync && s->rpm && s->fault==TR_OK){
             if(e.type==PISTON_4_STROKE && !s->phase)plan[0]=1;
             else if(!schedule_preview(b+100,plan,&e,s,offset,flip))return 0;
         }
+        b[139]=(uint8_t)live;
         unsigned timed=b[99];
         if(timed>4)return 0;
         if(timed==4)timed_cancel();

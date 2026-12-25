@@ -35,6 +35,7 @@ static char serial[25];
 #ifndef LOADER
 #include "status.h"
 #include "notes.h"
+#include "../config/schedule.h"
 #include "../inputs/acquisition.h"
 void tud_cdc_line_state_cb(uint8_t itf,bool dtr,bool rts) {
     (void)itf; (void)rts;
@@ -170,11 +171,12 @@ int main(void) {
     for(;;) {
         tud_task();
 #ifndef LOADER
-        parser.trigger=capture_poll();
-        tdc_snapshot(parser.trigger);
         inputs_poll(ticks);
         parser.inputs=inputs_latest();
         parser.sensors=sensor_latest();
+        schedule_sample(parser.sensors,ticks);
+        parser.trigger=capture_poll();
+        tdc_snapshot(parser.trigger);
         refresh_leds();
 #endif
         if(!tud_mounted()) continue;

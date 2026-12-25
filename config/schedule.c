@@ -1,4 +1,4 @@
-// Passive one-cycle prediction. No pin mapping, timer callbacks or persistent state.
+// Calculation only. Live samples are published and consumed on the main loop.
 #include "schedule.h"
 #include "maps.h"
 #include <string.h>
@@ -36,7 +36,7 @@ static bool table_value(const uint8_t **src,calibration_map *m,int32_t *values,
     return map_lookup(m,rpm,map,result);
 }
 // Inputs are big-endian integers. Caller supplies a complete zeroed output
-// area of at least 408 bytes, disjoint from the request (>= 876 bytes).
+// area of at least 408 bytes, disjoint from the request (>= 872 bytes).
 bool schedule_preview(const uint8_t *in,uint8_t *out,const struct engine_settings *e,
                       const trig_report *r,unsigned offset,unsigned flip){
     uint32_t tdc[12];
@@ -81,5 +81,45 @@ bool schedule_preview(const uint8_t *in,uint8_t *out,const struct engine_setting
         insert(out,e->order[i],2,charge);
         insert(out,e->order[i],3,charge+dwell);
     }
+    return true;
+}
+
+static const sensor_report *sample;
+static uint32_t sample_now;
+void schedule_sample(const sensor_report *s,uint32_t now){
+    sample=s;
+    sample_now=now;
+}
+// 4 byte point count followed by 16 pairs of unsigned big-endian integers.
+// Unlike the VE surface, an electrical curve may never clamp at its ends.
+static bool curve(const uint8_t *p,int32_t input,unsigned ymin,unsigned ymax,int32_t *output){
+    int32_t x[16],y[16],zero=0;
+    unsigned n=read32(p);
+    if(n<2 || n>16)return false;
+    for(unsigned i=0;i<n;i++){
+        uint32_t a=read32(p+4+i*8),b=read32(p+8+i*8);
+        if(a>INT32_MAX || b<ymin || b>ymax || (i && a<=(unsigned)x[i-1]))return false;
+        x[i]=a;y[i]=b;
+    }
+    calibration_map m={x,&zero,y,n,1,n};
+    return input>=x[0] && input<=x[n-1] && map_lookup(&m,input,0,output);
+}
+bool schedule_resolve(uint8_t *p){
+    const uint8_t *cfg=p+BASE_PLAN;
+    if(!sample || sample_now-sample->ms>MAX_AGE_MS || memcmp(cfg,"SD01",4))return false;
+    unsigned av=cfg[4],at=cfg[5],rail=cfg[6];
+    if(av>=11 || at<11 || at>14 || rail>2 || cfg[7])return false;
+    uint32_t mask=(1u<<av)|(1u<<at)|(1u<<15);
+    if((sample->valid&mask)!=mask ||
+       ((sample->missing|sample->low|sample->high|sample->config)&mask) ||
+       (sample->supply&(5u|(rail?1u<<(rail-1):0u))))return false;
+    int32_t pa,mk,dead,dwell,mv=sample->value[15];
+    if(mv<=0 || sample->value[av]<=0 || sample->value[at]<=0 ||
+       !curve(cfg+8,sample->value[av],1,2000000,&pa) ||
+       !curve(cfg+140,sample->value[at],100000,1000000,&mk) ||
+       !curve(cfg+272,mv,0,1000000,&dead) ||
+       !curve(cfg+404,mv,1,1000000,&dwell))return false;
+    write32(p+4,pa);write32(p+8,(mk+500)/1000);
+    write32(p+24,dead);write32(p+28,dwell);
     return true;
 }
