@@ -1,9 +1,9 @@
-# Tunuino Proteus 0.7 — USB bench bootloader v1 and firmware 0.1.53
+# Tunuino Proteus 0.7 — USB bench bootloader v1 and firmware 0.1.54
 
 Bench development only, STM32F427ZG and 8 MHz HSE. No engine control. Use an isolated board without loads. This changes the flash layout. Never install on a running vehicle. A verified full backup and independent ROM DFU recovery are prerequisites. Hardware testing is pending.
 
 * First installation: only Proteus-F427-v07-first-install.hex combines loader and application. The two ELF and raw component files are for debugging. Do not write app.bin at flash base.
-* Updates: Tunuino-Proteus-0.1.53.firmware is a Tunuino-specific container, incompatible with MaxxECU files.
+* Updates: Tunuino-Proteus-0.1.54.firmware is a Tunuino-specific container, incompatible with MaxxECU files.
 * Sectors 0–1 hold the loader (32 KiB). Sectors 2–4 hold a 512-byte header and up to 97792 bytes of application. The USB loader has no erase operations beyond sector 4. The first-install programmer must avoid mass erase. This does not certify existing calibrations for use with this firmware.
 * The application returns its UID and version via TUNUINO? on CAFE:4001. A framed TUNUINO:BOOT request resets into CAFE:4002 via a one-shot RAM flag. No valid image also selects the loader. USB IDs are for bench use only.
 * In boot mode, send ASCII TNINFO000001 to identify. TNUPDATE followed by little-endian uint32 package size requests staging. Wait for SEND then transfer the package. Wait for READY. Only TNCOMMIT followed by the four CRC bytes from offset 20 initiates programming. Idle timeout before commit is 10 seconds. Success resets the board. Recheck identity after reconnect. CRC32 detects corruption, not authenticity. Use only locally trusted images on an isolated USB connection.
@@ -377,3 +377,10 @@ current flash revision. TNRMLIN1 means RAM only. TNSMSAV1 requires an
 identical staged map and returns TNRMLIN1 while rotating. TNTMLIN1 means
 stored; verify with TNTMGET1. USB reset drops volatile overrides.
 Only complete valid sets feed the calculation. Physical outputs unchanged.
+
+### Configuration records (0.1.54)
+Unrecognized legacy slots in sectors 6 and 7 no longer invalidate every
+read. Never erase these sectors when foreign slots exist in them. Append
+only after the last occupied slot, prefer a clean sector, reject full
+protected storage. Damaged commits, invalid CRC and incomplete bundles
+remain errors. No changes to lock policy or note storage.

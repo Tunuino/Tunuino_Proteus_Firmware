@@ -14,7 +14,7 @@ def feed(data):
             replies.append(response.raw)
     return replies
 request=frame(b"TUNUINO?")
-body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,53])+b'TN01'+uid
+body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,54])+b'TN01'+uid
 expected=frame(body)
 for i in range(len(request)):
     bad=bytearray(request)
@@ -48,7 +48,7 @@ for i in range(len(stat)):
     bad=bytearray(stat)
     bad[i]^=1
     assert not feed(bad)
-assert inspect_board(BenchPort())==("0.1.53",uid.hex().upper(),(0,3,4))
+assert inspect_board(BenchPort())==("0.1.54",uid.hex().upper(),(0,3,4))
 assert feed(info+request)==[frame(b"TNINFO01"+bytes(6)+bytes([15])+bytes(5)+uid),expected]
 print("PASS: TNSTAT01 counters, damaged frames, UID and bench client")
 
@@ -729,3 +729,28 @@ assert tm(0)==(2,change)
 sync_table(b'TNSMSET1',0,2,change,b'TNTMLIN1')
 assert tm(0)==(2,change)
 print("PASS: staged map, stale revision, idle persistence, readback and disconnect")
+
+for both in (False,True):
+    notes.setup()
+    notes.note_reset()
+    notes.legacy_config(0,0)
+    if both:notes.legacy_config(1,2)
+    notes.tdc_select(key)
+    assert tdc_io()==(0,bytes(12))
+    assert tm(0)==(0,bytes(2031))
+    assert wb_transfer()[2]["status"]==7
+    assert tdc_io(0,cal(900))==(1,cal(900))
+    assert tm(0,1,original)==(2,original)
+    notes.note_reset()
+    assert tdc_io()==(2,cal(900))
+    assert tm(0)==(2,original)
+    assert notes.legacy_intact(0,0)
+    if both:assert notes.legacy_intact(1,2)
+notes.setup()
+notes.note_reset()
+for bank in range(2):
+    for slot in range(64):notes.legacy_config(bank,slot)
+notes.tdc_select(key)
+tdc_io(0,cal(900),True)
+assert all(notes.legacy_intact(b,i) for b in range(2) for i in range(64))
+print("PASS: preserved legacy config, isolated TDC / WB / maps, full banks reject writes")

@@ -51,3 +51,12 @@ void cycle_test(unsigned adc,unsigned flags,unsigned trim,unsigned mode){
         .fuel_confirmed=mode!=1,.spark_confirmed=mode!=2};
     autotune_applied(&cycle);
 }
+
+void legacy_config(unsigned bank,unsigned slot){
+    memset(&banks[bank+4][slot],0x68,sizeof(note_t));
+}
+int legacy_intact(unsigned bank,unsigned slot){
+    const unsigned char *p=(const unsigned char*)&banks[bank+4][slot];
+    for(size_t i=0;i<sizeof(note_t);i++)if(p[i]!=0x68)return 0;
+    return 1;
+}

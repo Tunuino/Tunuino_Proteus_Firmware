@@ -49,6 +49,7 @@ _Static_assert(WB_OFFSET+WB_SIZE<TEXT_SIZE,"sensor calibration storage");
 static int journal(uint8_t *body,int write,unsigned offset) {
     uint32_t magic=offset==4?0x31434454u:MAGIC;
     unsigned next[2]={0}, active=0;
+    int protected_bank[2]={0};
     const note_t *last=NULL;
     for(unsigned bank=0;bank<2;bank++) {
         const note_t *base=note_bank(bank+offset);
@@ -58,7 +59,15 @@ static int journal(uint8_t *body,int write,unsigned offset) {
             // Only our own journal can be recycled. Never erase unknown data.
             int part=offset==4 && p->magic>=PART && p->magic<=PART+2;
             int set=offset==4 && p->magic==SET;
-            if((!part && !set && p->magic!=magic) || (p->valid!=UINT32_MAX && !valid(p,p->magic)))return 0;
+            if(!part && !set && p->magic!=magic){
+                // Only the shared configuration area may contain legacy bytes.
+                // A commit marker with damaged magic must still fail closed.
+                if(offset!=4 || p->valid==VALID)return 0;
+                protected_bank[bank]=1;
+                next[bank]=i+1;
+                continue;
+            }
+            if(p->valid!=UINT32_MAX && !valid(p,p->magic))return 0;
             next[bank]=i+1;
             if(part || p->valid!=VALID)continue;
             if(set){
@@ -118,8 +127,16 @@ static int journal(uint8_t *body,int write,unsigned offset) {
         if(sensor?(!profile || memcmp(profile,text,WB_SIZE)):edit?(!bundle || memcmp(last[write-13].text,text,WB_OFFSET)):(!last || memcmp(last->text,text,TEXT_SIZE))) {
             if(seq==UINT32_MAX) return 0;
             unsigned slots=sensor||edit||bundle?4:1;
+            // Prefer a clean bank. Never erase a bank with unknown bytes.
+            // If both contain legacy data, only append beyond the last
+            // occupied slot. Never recycle the latest committed record.
+            unsigned latest=active;
+            if(protected_bank[active] && !protected_bank[active^1] &&
+               next[active^1]+slots<=COUNT)active^=1;
             if(next[active]+slots>COUNT)active^=1;
             int erase=next[active]+slots>COUNT;
+            if(erase && protected_bank[active] && !last)active^=1;
+            if(erase && (protected_bank[active] || (last && active==latest)))return 0;
             unsigned slot=erase?0:next[active];
             note_t n;
             if(slots==4){
