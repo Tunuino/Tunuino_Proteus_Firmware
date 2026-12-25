@@ -35,3 +35,19 @@ void sim_tooth(uint32_t t,unsigned pos,unsigned rpm,int phase){
     trig_report r={.enabled=true,.sync=true,.phase=phase,.rpm=rpm,.angle10=pos};
     timed_edge(t,&r);
 }
+
+#include "../config/schedule.h"
+static trig_report actual;
+void observe_test(unsigned edge,unsigned losses,unsigned sync){
+    actual=(trig_report){.enabled=true,.sync=sync,.phase=sync,.rpm=1000,.edges=edge,.losses=losses};
+    autotune_capture(&actual);
+    tdc_snapshot(&actual);
+}
+void cycle_test(unsigned adc,unsigned flags,unsigned trim,unsigned mode){
+    control_cycle cycle={.timestamp=mode==4?1:500,.adc_ms=adc,.edge=actual.edges+(mode==3),
+        .losses=actual.losses,.correction_milli=trim,.running=flags&AT_RUNNING,
+        .wideband_ready=flags&AT_SENSOR_OK,.warm=flags&AT_WARM,
+        .fuel_cut=flags&AT_CUT,.spark_cut=mode==5,.enrichment=flags&AT_ACCEL,
+        .fuel_confirmed=mode!=1,.spark_confirmed=mode!=2};
+    autotune_applied(&cycle);
+}

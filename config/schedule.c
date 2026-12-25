@@ -35,7 +35,8 @@ static uint32_t expected,received,checksum;
 static bool ready,stored;
 static uint32_t ve_crc;
 static struct {uint32_t ms,pa,lambda,correction,flags;} feedback;
-void maps_discard(void){expected=received=checksum=0;ready=stored=false;feedback.flags=0;}
+static void reset_motion(void);
+void maps_discard(void){reset_motion();expected=received=checksum=0;ready=stored=false;feedback.flags=0;}
 static bool validate_bank(void){
     unsigned at=0;
     for(unsigned t=0;t<3;t++){
@@ -225,7 +226,7 @@ bool wb_profile_valid(const uint8_t *p){
 void wb_load(const uint8_t *p){
     configured=p && wb_profile_valid(p);
     if(configured)memcpy(wb,p,WB_SIZE);
-    seen_adc=false;invalid=3;
+    reset_motion();seen_adc=false;invalid=3;
     memset(&feedback,0,sizeof feedback);
 }
 static void wb_step(void){
@@ -255,12 +256,58 @@ void wb_report(uint8_t *out){
     write32(out+8,(invalid&1)?0:feedback.pa);
     write32(out+12,(invalid&2)?0:feedback.lambda);
 }
-// Called by actual engine control only, never by the virtual scheduler.
-void autotune_engine(uint32_t ms,uint32_t correction_milli,unsigned flags){
-    engine_ms=ms;
-    feedback.correction=correction_milli;
-    feedback.flags=(feedback.flags&AT_SENSOR_OK)|(flags&(AT_RUNNING|AT_CUT|AT_ACCEL|AT_WARM));
-    if(!(flags&AT_SENSOR_OK))feedback.flags=0;
+// A synchronized crank alone can also mean cranking or coasting.
+static struct {
+    uint32_t edge,losses,last_edge,rpm;
+    bool tracking,moving,applied;
+} motion;
+static void reset_motion(void){
+    memset(&motion,0,sizeof motion);
+    feedback.flags&=AT_SENSOR_OK;
+    feedback.correction=0;
+}
+static bool synchronized(const trig_report *r){
+    return r && r->enabled && !r->monitor && r->sync && r->phase &&
+           r->fault==TR_OK && r->rpm>=600 && r->rpm<=30000;
+}
+void autotune_capture(const trig_report *r){
+    if(!synchronized(r)){reset_motion();return;}
+    if(!motion.tracking || motion.losses!=r->losses ||
+       sample_now-motion.last_edge>200 || r->edges-motion.edge>0x7fffffffu){
+        reset_motion();
+        motion.tracking=true;
+        motion.losses=r->losses;
+        motion.last_edge=sample_now;
+    }else if(motion.edge!=r->edges){
+        motion.moving=true;
+        motion.last_edge=sample_now;
+    }
+    motion.edge=r->edges;
+    motion.rpm=r->rpm;
+    if(!seen_adc || invalid || sample_now-engine_ms>200 || !(feedback.flags&AT_RUNNING))
+        motion.applied=false;
+}
+void autotune_applied(const control_cycle *c){
+    motion.applied=false;
+    feedback.flags&=AT_SENSOR_OK;
+    feedback.correction=0;
+    if(!c || !motion.moving || !(feedback.flags&AT_SENSOR_OK) ||
+       c->adc_ms!=feedback.ms || sample_now-c->timestamp>200 ||
+       c->edge!=motion.edge || c->losses!=motion.losses || !c->running ||
+       !c->wideband_ready)return;
+    if(!c->fuel_cut && !c->spark_cut && (!c->fuel_confirmed || !c->spark_confirmed))return;
+    engine_ms=c->timestamp;
+    feedback.correction=c->correction_milli;
+    feedback.flags|=AT_RUNNING | (c->warm?AT_WARM:0) |
+        ((c->fuel_cut||c->spark_cut)?AT_CUT:0) | (c->enrichment?AT_ACCEL:0);
+    motion.applied=true;
+}
+void autotune_state(uint8_t *out){
+    memcpy(out,"ENG1",4);
+    write32(out+4,motion.rpm);
+    write32(out+8,motion.losses);
+    write32(out+12,(motion.tracking?1u:0)|(motion.moving?2u:0)|
+        (motion.applied?4u:0)|(stored&&ready?8u:0));
 }
 static unsigned nearest_index(const int32_t *axis,unsigned size,int32_t value){
     unsigned i=0;
@@ -275,8 +322,8 @@ void autotune_report(uint8_t *out,const trig_report *r,bool diagnostic){
     if(diagnostic)status=1;
     else if(!(flags&AT_SENSOR_OK) || sample_now-feedback.ms>250 ||
             !feedback.pa || feedback.pa>2000000 || feedback.lambda<500 || feedback.lambda>1500)status=2;
-    else if(!r || !r->enabled || !r->sync || !r->phase || r->fault!=TR_OK || r->rpm<600 || r->rpm>30000)status=3;
-    else if(sample_now-engine_ms>200 || !(flags&AT_RUNNING) || !(flags&AT_WARM))status=4;
+    else if(!synchronized(r) || !motion.moving || motion.edge!=r->edges || motion.losses!=r->losses || sample_now-motion.last_edge>200)status=3;
+    else if(!motion.applied || sample_now-engine_ms>200 || !(flags&AT_RUNNING) || !(flags&AT_WARM))status=4;
     else if(flags&AT_CUT)status=5;
     else if(flags&AT_ACCEL)status=6;
     else if(!ready || !stored)status=7;

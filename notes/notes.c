@@ -172,7 +172,14 @@ int tdc_saved(unsigned *offset,unsigned *flip){
     *offset=saved[8]*256u+saved[9]; *flip=saved[10];
     return *offset<7200 && *flip<=1;
 }
-void note_reset(void) { maps_discard();have=issued=unlocked=0; }
+static int restore_pending=1;
+void restore_control_maps(void){
+    if(restore_pending && !timed_busy()){
+        journal(policy,20,4);
+        restore_pending=0;
+    }
+}
+void note_reset(void) { restore_pending=1;maps_discard();have=issued=unlocked=0; }
 static int proof(const uint8_t *body) {
     if(!issued) return 0;
     issued=0;
@@ -270,6 +277,7 @@ static int access_request(uint8_t *b) {
         autotune_report(b+20,snapshot,timed_busy());
         memcpy(b+64,"WBL1",4);
         wb_report(b+68);
+        autotune_state(b+84);
         return 11;
     }
     if(!memcmp(b,"TNTMGET1",8)||!memcmp(b,"TNTMPUT1",8)){
@@ -278,7 +286,7 @@ static int access_request(uint8_t *b) {
         memmove(b+24,b+25,TEXT_SIZE-1);b[NOTE_BODY-1]=0;
         if(put && (!tdc_idle() || timed_busy() || !map_valid(b+24,id)))return 0;
         if(!journal(b,(put?10:13)+id,4))return 0;
-        if(put)maps_discard();
+        if(put){maps_discard();restore_pending=1;}
         memmove(b+25,b+24,TEXT_SIZE-1);b[24]=id;
         return 10;
     }
@@ -342,6 +350,7 @@ static int access_request(uint8_t *b) {
     }
     if(!memcmp(b,"TNMAPUT1",8)){
         if((active && !unlocked) || timed_busy() || !maps_block(b+20))return 0;
+        restore_pending=0;
         memset(b+32,0,NOTE_BODY-32);
         return 9;
     }

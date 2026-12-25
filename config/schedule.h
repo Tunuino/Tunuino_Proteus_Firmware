@@ -19,5 +19,14 @@ enum { WB_SIZE=256 };
 bool wb_profile_valid(const uint8_t *);
 void wb_load(const uint8_t *);
 void wb_report(uint8_t *);
-void autotune_engine(uint32_t ms,uint32_t correction_milli,unsigned flags);
+// Called once per capture poll. Only the local physical output path may
+// publish a completed control cycle, with measured/applied state.
+void autotune_capture(const trig_report *r);
+typedef struct {
+    uint32_t timestamp,adc_ms,edge,losses,correction_milli;
+    bool running,warm,wideband_ready,fuel_cut,spark_cut,enrichment;
+    bool fuel_confirmed,spark_confirmed;
+} control_cycle;
+void autotune_applied(const control_cycle *cycle);
+void autotune_state(uint8_t *out);
 void autotune_report(uint8_t *out,const trig_report *r,bool diagnostic);

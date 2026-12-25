@@ -36,6 +36,7 @@ static char serial[25];
 #include "status.h"
 #include "notes.h"
 void wb_boot(void);
+void restore_control_maps(void);
 #include "../config/schedule.h"
 #include "../inputs/acquisition.h"
 void tud_cdc_line_state_cb(uint8_t itf,bool dtr,bool rts) {
@@ -176,8 +177,10 @@ int main(void) {
         inputs_poll(ticks);
         parser.inputs=inputs_latest();
         parser.sensors=sensor_latest();
+        restore_control_maps();
         schedule_sample(parser.sensors,ticks);
         parser.trigger=capture_poll();
+        autotune_capture(parser.trigger);
         tdc_snapshot(parser.trigger);
         refresh_leds();
 #endif

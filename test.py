@@ -14,7 +14,7 @@ def feed(data):
             replies.append(response.raw)
     return replies
 request=frame(b"TUNUINO?")
-body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,51])+b'TN01'+uid
+body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,52])+b'TN01'+uid
 expected=frame(body)
 for i in range(len(request)):
     bad=bytearray(request)
@@ -48,7 +48,7 @@ for i in range(len(stat)):
     bad=bytearray(stat)
     bad[i]^=1
     assert not feed(bad)
-assert inspect_board(BenchPort())==("0.1.51",uid.hex().upper(),(0,3,4))
+assert inspect_board(BenchPort())==("0.1.52",uid.hex().upper(),(0,3,4))
 assert feed(info+request)==[frame(b"TNINFO01"+bytes(6)+bytes([15])+bytes(5)+uid),expected]
 print("PASS: TNSTAT01 counters, damaged frames, UID and bench client")
 
@@ -598,6 +598,8 @@ def auto_report():
     result,out=exchange(frame((b"TNATGET1"+uid).ljust(2056,bytes(1))))
     assert result==2 and frame(out.raw[2:-4])==out.raw and out.raw[2:10]==b'TNATLIN1'
     assert out.raw[66:70]==b'WBL1'
+    assert out.raw[86:90]==b"ENG1"
+    auto_report.engine=struct.unpack_from(">3I",out.raw,90)
     auto_report.live=struct.unpack_from(">4I",out.raw,70)
     assert auto_report.live[0]==struct.unpack_from(">I",out.raw,22)[0]
     return struct.unpack_from(">11I",out.raw,22)
@@ -635,11 +637,15 @@ flag.value=0
 notes.note_reset()
 notes.wb_boot()
 assert wb_transfer()[:2]==(rev,cal_wb)
+notes.restore_control_maps()
 report=(c.c_uint32*26)()
 report[0]=490;report[1]=3;report[7]=1500;report[8]=2500
 notes.schedule_sample(report,500)
 assert wb_transfer()[2]==dict(ms=490,status=0,map_kpa=80.0,lambda_value=1.05)
-assert auto_report()[1]==4 and auto_report.live==(490,0,80000,1050)
+notes.observe_test(50,0,1)
+assert auto_report()[1]==3
+notes.observe_test(51,0,1)
+assert auto_report()[1]==4 and auto_report.engine==(1000,0,11) and auto_report.live==(490,0,80000,1050)
 for idx,val,reason in [(7,499,1),(8,4501,2),(6,1,1),(1,0,3),(8,0,2),(7,5000,1)]:
     prev=report[idx];report[idx]=val;report[0]+=1
     notes.schedule_sample(report,500)
@@ -656,16 +662,36 @@ notes.tdc_select(key)
 assert tdc_io()[1]==cal(900)
 notes.fake_edge(4500,1,1)
 cylinder_status(CylinderPort(),uid.hex(),cal(900),[1,3,4,2],4,None,stored)
-for flags,reason in [(19,0),(23,5),(27,6),(3,4),(18,2)]:
+for flags,reason in [(19,0),(23,5),(27,6),(3,4),(18,4)]:
     report[0]+=1;notes.schedule_sample(report,500)
-    notes.autotune_engine(490,1000,flags)
+    notes.observe_test(60+report[0],0,1)
+    notes.cycle_test(report[0],flags,1000,0)
     sample_at=auto_report()
     assert sample_at[1]==reason,sample_at
     if not reason:assert sample_at==(491,0,1000,80000,1050,1000,1000,8,2,1000,zlib.crc32(planes[0][:1768]))
 notes.schedule_sample(report,800)
 assert auto_report()[1]==2
 notes.schedule_sample(report,500)
-notes.autotune_engine(490,1000,19)
+notes.observe_test(570,0,1)
+for mode in (1,2,3,4,5):
+    notes.cycle_test(490,19,1000,mode)
+    assert auto_report()[1]==(5 if mode==5 else 4)
+notes.cycle_test(489,19,1000,0)
+assert auto_report()[1]==4
+notes.cycle_test(490,19,0,0)
+assert auto_report()[1]==8
+notes.cycle_test(490,19,980,0)
+assert auto_report()[1]==0 and auto_report()[6]==980
+notes.observe_test(571,1,1)
+assert auto_report()[1]==3
+notes.observe_test(572,1,1)
+assert auto_report()[1]==4
+notes.observe_test(573,1,0)
+assert auto_report()[1]==3
+notes.observe_test(574,1,1)
+notes.observe_test(575,1,1)
+notes.cycle_test(490,19,1000,0)
+assert auto_report()[1]==0
 notes.fake_edge(4500,0,0)
 assert auto_report()[1]==3
 notes.note_reset()
