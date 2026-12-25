@@ -72,7 +72,7 @@ static void patterned(decoder *d,const wheel *w,uint32_t dt,unsigned kind) {
 // Only the endpoint of a complete train is a Home marker. Existing Home logic
 // still requires a second marker at exactly the same tooth after 720 degrees.
 static bool cam_marker(decoder *d,const wheel *crank,uint32_t now){
-    const wheel *cam=profile(d->cfg.teeth==138?43:67);
+    const wheel *cam=profile(d->cfg.teeth==143?103:d->cfg.teeth==138?43:67);
     if(!d->cam_started){
         d->cam_last=now;d->cam_started=true;return false;
     }
@@ -101,7 +101,7 @@ static void pattern_input(decoder *d,const wheel *w,uint32_t now,bool home,bool 
     }
     if(home && !w->dual) {
         if(!d->candidate) return;
-        if(d->cfg.teeth==138 || d->cfg.teeth==139){
+        if(d->cfg.teeth==138 || d->cfg.teeth==139 || d->cfg.teeth==143){
             if(now-d->last<20){trigger_drop(d,TR_AMBIGUOUS);return;}
             if(!cam_marker(d,w,now))return;
         }
@@ -126,6 +126,14 @@ static void pattern_input(decoder *d,const wheel *w,uint32_t now,bool home,bool 
 // Passive speed and reference tracking. No actuator scheduling.
 bool trigger_setup(decoder *d,trig_settings cfg) {
     *d=(decoder){.cfg=cfg};
+    if(cfg.missing==255 && cfg.teeth==140){
+        unsigned n=cfg.extra&255,m=cfg.extra>>8;
+        if(cfg.crank && cfg.crank<=VR2 && cfg.home<=VR2 && cfg.crank!=cfg.home &&
+           !cfg.cam_wheel && !cfg.home_falling && !cfg.falling &&
+           n>=6 && n<=180 && m>=1 && m<=3 && n-m>=5)
+            return d->report.enabled=true;
+        d->report.fault=TR_CONFIG;return false;
+    }
     if(cfg.missing==255 && cfg.teeth>=129 && cfg.teeth<=134){
         unsigned id=cfg.teeth,x=cfg.extra;
         bool valid=false;
@@ -163,7 +171,7 @@ bool trigger_setup(decoder *d,trig_settings cfg) {
         d->report.fault=TR_CONFIG;return false;
     }
     if(cfg.missing==255){
-        if((cfg.teeth==138 || cfg.teeth==139) && !cfg.home){
+        if((cfg.teeth==138 || cfg.teeth==139 || cfg.teeth==143) && !cfg.home){
             d->report.fault=TR_CONFIG;return false;
         }
         const wheel *w=profile(cfg.teeth);
@@ -220,7 +228,9 @@ void trigger_drop(decoder *d,enum trig_fault why) {
 void trigger_tick(decoder *d,uint32_t now) {
     if(!d->seen) return;
     uint32_t wait=500000;
-    if(d->cfg.missing==255 && (d->cfg.teeth==124 || d->cfg.teeth==125 || (d->cfg.teeth>=129 && d->cfg.teeth<=134))){
+    if(d->cfg.missing==255 && d->cfg.teeth==140){
+        if(d->normal)wait=d->normal*8;
+    }else if(d->cfg.missing==255 && (d->cfg.teeth==124 || d->cfg.teeth==125 || (d->cfg.teeth>=129 && d->cfg.teeth<=134))){
         if(d->normal) wait=3*d->normal;
     }else if(d->cfg.missing==255){
         if(d->candidate){
@@ -459,9 +469,68 @@ static void multi_input(decoder *d,uint32_t now,bool home,bool falling){
     }
 }
 
+// High compression: classify the preceding interval only after the next
+// primary edge. The displayed position is the last CONFIRMED tooth.
+// Defer any intervening Home pulse until its associated tooth is known.
+static void compression_input(decoder *d,uint32_t now,bool home){
+    trigger_tick(d,now);
+    trig_report *r=&d->report;
+    unsigned n=d->cfg.extra&255,m=d->cfg.extra>>8;
+    if(home){
+        if(!d->cfg.home || !d->seen)return;
+        r->homes++;
+        if(d->home_pending || now-d->last<20){trigger_drop(d,TR_AMBIGUOUS);return;}
+        d->home_pending=true;d->home_time=now;return;
+    }
+    r->edges++;
+    if(!d->seen){d->last=now;d->seen=true;return;}
+    uint32_t dt=now-d->last,confirmed=d->last;
+    if(dt<20 || (d->home_pending && now-d->home_time<20)){
+        r->noise++;trigger_drop(d,TR_AMBIGUOUS);return;
+    }
+    d->last=now;
+    uint32_t before=d->intervals[0],mid=d->intervals[1];
+    d->intervals[0]=mid;d->intervals[1]=dt;
+    if(!before){d->normal=dt;d->home_pending=false;return;}
+    uint32_t mean=(before+dt+1)/2;
+    bool gap=mid*100>=mean*(m+1)*75 && mid*100<=mean*(m+1)*125;
+    if(gap){
+        if(d->candidate && d->slots!=n-m-1){trigger_drop(d,TR_COUNT);return;}
+        marker(d,confirmed,false);d->slots=0;d->normal=mean;
+    }else{
+        if(mid*100>mean*(m+1)*125 || mid*5<mean){
+            trigger_drop(d,TR_INTERVAL);return;
+        }
+        d->normal=mid;
+        if(d->candidate && ++d->slots>=n-m){trigger_drop(d,TR_COUNT);return;}
+    }
+    if(!d->candidate){d->home_pending=false;return;}
+    if(d->home_seen){
+        d->home_slots+=gap?m+1:1;
+        if(d->home_slots>2*n){trigger_drop(d,TR_HOME);return;}
+    }
+    if(d->home_pending){
+        if(d->home_seen && (d->home_slots!=2*n || d->home_offset!=d->slots)){
+            trigger_drop(d,TR_HOME);return;
+        }
+        r->phase=d->home_seen && r->sync;
+        d->home_offset=d->slots;d->home_seen=true;
+        d->home_pending=false;d->home_slots=0;
+    }
+    if(r->sync){
+        r->tooth=d->slots;
+        unsigned half=r->phase?((d->home_slots+d->home_offset)/n)%2:0;
+        r->angle10=half*3600+(d->slots*3600+n/2)/n;
+    }
+}
+
 // Position of the most recent matched edge. Zero is the reference preceding
 // Home when a separate single Home pulse establishes the cycle.
 void trigger_sample(decoder *d,uint32_t now,bool home,bool falling) {
+    if(d->cfg.missing==255 && d->cfg.teeth==140){
+        if(d->report.enabled)compression_input(d,now,home);
+        return;
+    }
     if(d->cfg.missing==255 && d->cfg.teeth>=129 && d->cfg.teeth<=132){
         if(d->report.enabled) multi_input(d,now,home,falling);
         return;

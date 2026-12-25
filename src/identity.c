@@ -65,7 +65,7 @@ int identity_feed(parser_t *s,uint8_t byte,const uint8_t uid[12],uint8_t out[RES
     body[9]=1; // Proteus
     body[10]=1; // F427
     body[12]=7; // PCB 0.7
-    body[14]=1; body[15]=18; // firmware 0.1.18
+    body[14]=1; body[15]=19; // firmware 0.1.19
     memcpy(body+16,"TN01",4); // advertises optional query
     if(trig) {
         memset(body,0,32);
@@ -93,7 +93,7 @@ int identity_feed(parser_t *s,uint8_t byte,const uint8_t uid[12],uint8_t out[RES
             trig_settings cfg={.crank=body[4]&15,.home=body[4]>>4,.teeth=body[5],
                 .missing=255,.extra=(body[6]<<8)|body[7]};
                         if(cfg.teeth==125) cfg.home_falling=true;
-            body[8]=((cfg.teeth>=113 && cfg.teeth<=120) || (cfg.teeth>=125 && cfg.teeth<=127) || cfg.teeth==129 || cfg.teeth==132 || cfg.teeth==134) &&
+            body[8]=((cfg.teeth>=113 && cfg.teeth<=120) || (cfg.teeth>=125 && cfg.teeth<=127) || cfg.teeth==129 || cfg.teeth==132 || cfg.teeth==134 || cfg.teeth==140) &&
                 s->configure && s->configure(cfg);
         } else if(select) {
             uint8_t c=body[4],h=body[5];

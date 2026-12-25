@@ -296,7 +296,74 @@ static void paired_tests(void){
     }
     puts("PASS: NB and K20A2 paired traces, varied offsets, missing cam and rollover");
 }
+static void compression_tests(void){
+    decoder d;
+    trig_settings cfg={.crank=D1,.home=D2,.missing=255,.teeth=140};
+    assert(!trigger_setup(&d,cfg));
+    for(unsigned m=1;m<=3;m++){
+        unsigned n=m==1?36:60;
+        cfg.extra=m*256+n;
+        for(unsigned start=0;start<n-m;start++){
+            uint32_t t=UINT_MAX-16000;
+            assert(trigger_setup(&d,cfg));
+            for(unsigned i=0;i<8*(n-m);i++){
+                unsigned k=(start+i)%(n-m);
+                t+=k==0?(m+1)*1000:k==1?800:k==n-m-1?1200:1000;
+                trigger_edge(&d,t,false);
+                if(k==0 && (start+i)/(n-m)%2==0)trigger_edge(&d,t+200,true);
+                if(i>5*(n-m)){
+                    assert(d.report.sync && d.report.phase && d.report.rpm==(60000+n/2)/n);
+                    assert(d.report.tooth==(k+n-m-1)%(n-m));
+                }
+            }
+            trigger_tick(&d,t+600000);
+            assert(!d.report.sync && !d.report.rpm && d.report.losses==1);
+        }
+        assert(trigger_setup(&d,cfg));
+        for(unsigned i=0;i<500;i++){
+            trigger_edge(&d,1000*i+(i%2)*100,false);
+            assert(!d.report.sync);
+        }
+    }
+    puts("PASS: high compression 36-1, 60-2, 60-3, deferred Home, rollover, dropout");
+}
+static void logger_tests(void){
+    // Recorded long interval positions, in 36 nominal pitches, after reference.
+    const unsigned cam[]={25,235,445,1225,2425,2635,3625,3835,4045,4825,5035,6025};
+    for(unsigned id=141;id<=143;id++){
+        trig_settings cfg={.crank=D1,.missing=255,.teeth=id};
+        decoder d;
+        if(id==143){assert(!trigger_setup(&d,cfg));cfg.home=D2;}
+        for(unsigned input=141;input<=143;input++){
+            assert(trigger_setup(&d,cfg));
+            for(unsigned lap=0;lap<6;lap++){
+                unsigned j=0;
+                for(unsigned tooth=0;tooth<72;tooth++){
+                    unsigned k=tooth%36;
+                    bool skip=input==141?(k==1||k==2||k==4||k==5||k==19||k==20):
+                        input==142?(k==1||k==2||k==14||k==26):
+                        (k==1||k==2||k==20||k==21);
+                    uint32_t t=UINT_MAX-20000+lap*72000;
+                    if(!skip)trigger_edge(&d,t+tooth*1000,false);
+                    while(j<12 && cam[j]/100==tooth){
+                        if(id==143)trigger_edge(&d,t+10*cam[j],true);
+                        j++;
+                    }
+                    if(input!=id)assert(!d.report.sync);
+                }
+            }
+            if(input==id){
+                assert(d.report.sync && d.report.rpm==1667 && d.report.phase==(id==143));
+                trigger_tick(&d,1000000);
+                assert(!d.report.sync && !d.report.phase);
+            }
+        }
+    }
+    puts("PASS: RX8, 3A92, Wrangler paired logger geometry and cross rejection");
+}
 int main(void) {
+    compression_tests();
+    logger_tests();
     symmetry_tests();
     paired_tests();
     multi_tests();
