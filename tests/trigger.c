@@ -744,7 +744,52 @@ static void phase_edges(void){
     }
     puts("PASS: YJ OM501 M42 M42-inverted 6G72 phase edges, loss, re-lock");
 }
+static void paired_loggers(void){
+    static const unsigned cam[][10]={
+        {0,230,2400,4800},
+        {0,1990,2490,3190,4390,5990,6690},
+        {0,1850,2340,2660,3620,4110,4430,4750,5400,5890}};
+    const unsigned counts[]={4,7,10};
+    for(unsigned m=0;m<3;m++){
+        decoder d;
+        trig_settings cfg={.crank=D1,.teeth=183+m,.missing=255};
+        assert(!trigger_setup(&d,cfg));cfg.home=D2;
+        for(unsigned shift=15;shift<500;shift+=100)for(unsigned fault=0;fault<4;fault++){
+            assert(trigger_setup(&d,cfg));
+            uint32_t t=UINT_MAX-15000;
+            for(unsigned lap=0;lap<12;lap++){
+                unsigned first=0;
+                for(unsigned a=0;a<7200;a++){
+                    unsigned p=(a/100)%36;
+                    bool skip=m==2?(p%18==9 || p%18==10):(p==1 || p==2 || p==14 || p==26);
+                    if(a%100==0 && !skip){
+                        trigger_edge(&d,t,false);
+                        if(lap==5 && !fault){
+                            assert(d.report.phase && d.report.rpm==1667);
+                            if(a==0)first=d.report.angle10;
+                            if(a==3600)assert(d.report.angle10==(first+3600)%7200);
+                        }
+                    }
+                    if(lap!=6 && lap!=7)for(unsigned j=0;j<counts[m];j++){
+                        if(a!=cam[m][j]+shift)continue;
+                        if(lap<5 && fault==1 && !j)continue;
+                        if(lap<5 && fault==2 && j==1)continue;
+                        trigger_edge(&d,t,true);
+                        if(lap<5 && fault==3 && !j)trigger_edge(&d,t+5,true);
+                    }
+                    if(lap==0 || (lap<5 && fault))assert(!d.report.phase);
+                    if(lap==6 && a==3400)assert(!d.report.phase);
+                    t+=10;
+                }
+            }
+            assert(d.report.phase && d.report.sync);
+            trigger_tick(&d,t+600000);assert(!d.report.phase && !d.report.rpm);
+        }
+    }
+    puts("PASS: 3A92 6G75 Tiida relative phase and Home timeout");
+}
 int main(void) {
+    paired_loggers();
     phase_edges();
     relative_phase();
     primary_candidates();

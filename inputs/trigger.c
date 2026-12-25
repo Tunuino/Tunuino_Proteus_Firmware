@@ -12,6 +12,8 @@ static const wheel profiles[]={
 #include "wheels.inc"
 };
 static const wheel *profile(unsigned id) {
+    if(id==183 || id==184) id=142;
+    if(id==185) id=61;
     if(id==178) id=154;
     if(id==179) id=155;
     if(id==180) id=158;
@@ -118,6 +120,14 @@ static void patterned(decoder *d,const wheel *w,uint32_t dt,unsigned kind) {
     }
     d->candidate=true;
 }
+// Approximate rising-edge intervals normalized to one cam revolution.
+// Keep these independent of the legacy rusEFI variants.
+static const wheel paired_cam[]={
+    {4,7200,0,1,0,1,(const step[]){{240,0},{2160,0},{2400,0},{2400,0}}},
+    {7,7200,0,1,0,1,(const step[]){{2000,0},{500,0},{700,0},{1200,0},{1600,0},{700,0},{500,0}}},
+    {10,7200,0,1,0,1,(const step[]){{1848,0},{493,0},{323,0},{963,0},{485,0},{323,0},{323,0},{647,0},{485,0},{1310,0}}}
+};
+static bool paired_logger(unsigned id){return id>=183 && id<=185;}
 // Independent cam train. Match its intervals against the measured crank period.
 // Only the endpoint of a complete train is a Home marker. Existing Home logic
 // still requires a second marker at exactly the same tooth after 720 degrees.
@@ -136,6 +146,7 @@ static bool cam_marker(decoder *d,const wheel *crank,uint32_t now,bool falling){
         case 179: cam=&omCam;break;
         case 180: case 181: cam=profile(34);break;
         case 182: cam=profile(79);break;
+        case 183: case 184: case 185: cam=&paired_cam[d->cfg.teeth-183];break;
         default: cam=profile(67);break;
     }
     if(!d->cam_started){
@@ -169,7 +180,7 @@ static void pattern_input(decoder *d,const wheel *w,uint32_t now,bool home,bool 
     if(home && !w->dual) {
         if(!d->candidate) return;
         if(d->cfg.teeth==178 && !falling){trigger_drop(d,TR_HOME);return;}
-        if((d->cfg.teeth>=179 && d->cfg.teeth<=182) || d->cfg.teeth==176 || d->cfg.teeth==177 || d->cfg.teeth==166 || d->cfg.teeth==168 || d->cfg.teeth==138 || d->cfg.teeth==139 || d->cfg.teeth==143 || d->cfg.teeth==150){
+        if((d->cfg.teeth>=179 && d->cfg.teeth<=185) || d->cfg.teeth==176 || d->cfg.teeth==177 || d->cfg.teeth==166 || d->cfg.teeth==168 || d->cfg.teeth==138 || d->cfg.teeth==139 || d->cfg.teeth==143 || d->cfg.teeth==150){
             if(now-d->last<20){trigger_drop(d,TR_AMBIGUOUS);return;}
             if(!cam_marker(d,w,now,falling))return;
         }
@@ -247,7 +258,7 @@ bool trigger_setup(decoder *d,trig_settings cfg) {
         if(cfg.teeth==149 && (!cfg.home || (cfg.crank!=VR1 && cfg.crank!=VR2))){
             d->report.fault=TR_CONFIG;return false;
         }
-        bool paired=cfg.teeth>=174 && cfg.teeth<=182;
+        bool paired=cfg.teeth>=174 && cfg.teeth<=185;
         if((paired || cfg.teeth==166 || cfg.teeth==168 || cfg.teeth==162 || cfg.teeth==138 || cfg.teeth==139 || cfg.teeth==143 || (cfg.teeth>=150 && cfg.teeth<=152)) && !cfg.home){
             d->report.fault=TR_CONFIG;return false;
         }
@@ -304,6 +315,14 @@ void trigger_drop(decoder *d,enum trig_fault why) {
 }
 void trigger_tick(decoder *d,uint32_t now) {
     if(!d->seen) return;
+    if(d->cfg.missing==255 && paired_logger(d->cfg.teeth) && d->home_seen){
+        const wheel *cam=&paired_cam[d->cfg.teeth-183];
+        uint64_t period=(uint64_t)d->normal*(7200/profile(d->cfg.teeth)->cycle);
+        uint64_t expected=period*cam->steps[d->cam_matches].span;
+        if((uint64_t)(now-d->cam_last)*7200*13>expected*14){
+            trigger_drop(d,TR_HOME);return;
+        }
+    }
     uint32_t wait=500000;
     if(d->cfg.missing==255 && d->cfg.teeth==140){
         if(d->normal)wait=d->normal*8;
@@ -626,7 +645,7 @@ void trigger_sample(decoder *d,uint32_t now,bool home,bool falling) {
     unsigned pos=0;
     if(d->cfg.missing==255){
         const wheel *w=profile(d->cfg.teeth);
-        if((w->optional || (d->cfg.teeth>=174 && d->cfg.teeth<=182)) && r->phase)
+        if((w->optional || (d->cfg.teeth>=174 && d->cfg.teeth<=185)) && r->phase)
             pos=((d->home_slots+d->home_offset)/w->count)*w->cycle;
         for(unsigned i=0;i<r->tooth;i++) pos+=span(d,w,i);
     }else{
