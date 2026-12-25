@@ -14,7 +14,7 @@ def feed(data):
             replies.append(response.raw)
     return replies
 request=frame(b"TUNUINO?")
-body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,42])+b'TN01'+uid
+body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,43])+b'TN01'+uid
 expected=frame(body)
 for i in range(len(request)):
     bad=bytearray(request)
@@ -48,7 +48,7 @@ for i in range(len(stat)):
     bad=bytearray(stat)
     bad[i]^=1
     assert not feed(bad)
-assert inspect_board(BenchPort())==("0.1.42",uid.hex().upper(),(0,3,4))
+assert inspect_board(BenchPort())==("0.1.43",uid.hex().upper(),(0,3,4))
 assert feed(info+request)==[frame(b"TNINFO01"+bytes(6)+bytes([15])+bytes(5)+uid),expected]
 print("PASS: TNSTAT01 counters, damaged frames, UID and bench client")
 
@@ -366,6 +366,16 @@ def outputs_io(seq=0,val=None,fail=False):
     assert not any(out.raw[118:-4])
     return struct.unpack_from('<I',out.raw,22)[0],out.raw[26:118]
 oc=b'OC01'+bytes(range(32))+bytes([221]*44+[220]*12)
+profile=b'OM01'+bytes([7,5,12,1,2,2,16,3])
+def modes_io(seq=0,val=None,fail=False):
+    request=(b'TNOMGET1' if val is None else b'TNOMPUT1')+uid+struct.pack('<I',seq)+(val or b'').ljust(2032,bytes(1))
+    result,out=exchange(frame(request))
+    assert result==2 and frame(out.raw[2:-4])==out.raw
+    assert out.raw[2:10]==(b'TNERROR1' if fail else b'TNOMLIN1')
+    if not fail:
+        assert out.raw[26:38]==profile and not any(out.raw[39:-4])
+        return struct.unpack_from('<I',out.raw,22)[0],out.raw[38]
+assert modes_io()==(132,0)
 assert outputs_io()==(132,bytes(92))
 busy.value=1
 outputs_io(132,oc,True)
@@ -380,11 +390,31 @@ flag.value=0
 notes.note_reset()
 assert outputs_io()==(133,oc) and tdc_io()==(133,cal(131))
 for n in range(133,266):assert tdc_io(n,cal(n))==(n+1,cal(n))
-assert outputs_io()==(266,oc)
+assert outputs_io()==(266,oc) and modes_io()==(266,1)
+assert modes_io(266,profile)==(266,1)
+modes_io(265,profile,True)
+for i in range(len(profile)):
+    bad=bytearray(profile);bad[i]^=1
+    modes_io(266,bytes(bad),True)
+assert tdc_io()==(266,cal(265)) and outputs_io()==(266,oc)
 print("PASS: output config persistence, stale/busy, idempotency, torn write, TDC isolation and rollover")
 notes.foreign_tdc()
 tdc_io(fail=True)
 print("PASS: TDC journal, idle, revision, reboot, torn write, rollover, foreign flash")
+
+notes.setup()
+notes.note_reset()
+busy.value=1
+modes_io(0,profile,True)
+busy.value=0
+flag.value=1
+modes_io(0,profile,True)
+flag.value=0
+assert modes_io()==(0,0)
+assert modes_io(0,profile)==(1,1)
+notes.note_reset()
+assert modes_io()==(1,1) and outputs_io()==(1,bytes(92)) and tdc_io()==(1,bytes(12))
+print("PASS: output modes profile restrictions, idle, interrupted write, restart and isolation")
 
 # F11 packets with TRIGGER on D1 and CAM/HOME on D2.
 for first,second,profile in [(1,2,128),(2,1,3),(2,1,36)]:

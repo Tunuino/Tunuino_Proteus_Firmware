@@ -19,6 +19,10 @@ static int valid(const note_t *p,uint32_t magic) {
         && p->crc==image_crc((const uint8_t*)p,offsetof(note_t,crc));
 }
 
+// OM01, Proteus revision, volts, 12 push-pull IGN, 2 TLE9201,
+// 16 VNLD5160 clamps. Only the fitted board profile is accepted.
+static const uint8_t modes[]={'O','M','0','1',7,5,12,1,2,2,16,3};
+enum { MODES_OFFSET=12+92 };
 static int journal(uint8_t *body,int write,unsigned offset) {
     uint32_t magic=offset==4?0x31434454u:MAGIC;
     unsigned next[2]={0}, active=0;
@@ -42,7 +46,12 @@ static int journal(uint8_t *body,int write,unsigned offset) {
         if(expected!=seq || text[TEXT_SIZE-1]) return 0;
         // Merge with the current companion section only after revision check.
         if(offset==4){
-            if(write==2){
+            if(write==3){
+                if(last)memcpy(text,last->text,TEXT_SIZE);
+                else memset(text,0,TEXT_SIZE);
+                memcpy(text+MODES_OFFSET,modes,sizeof modes);
+            }else if(write==2){
+                memcpy(text+MODES_OFFSET,modes,sizeof modes);
                 memmove(text+12,text,92);
                 if(last)memcpy(text,last->text,12);else memset(text,0,12);
             }else if(last)memcpy(text+12,last->text+12,TEXT_SIZE-12);
@@ -155,6 +164,23 @@ static int cylinder_query(uint8_t *b){
 static int access_request(uint8_t *b) {
     if(!journal(policy,0,2)) { unlocked=0; return 0; }
     int active=policy[24];
+    if(!memcmp(b,"TNOMGET1",8) || !memcmp(b,"TNOMPUT1",8)){
+        if(active && !unlocked)return 0;
+        int put=b[4]=='P';
+        if(put){
+            if(!tdc_idle() || memcmp(b+24,modes,sizeof modes))return 0;
+            for(unsigned i=24+sizeof modes;i<NOTE_BODY;i++)if(b[i])return 0;
+        }
+        if(!journal(b,put?3:0,4))return 0;
+        uint8_t *stored=b+24+MODES_OFFSET;
+        const uint8_t empty[sizeof modes]={0};
+        int committed=!memcmp(stored,modes,sizeof modes);
+        if(!committed && memcmp(stored,empty,sizeof modes))return 0;
+        memset(b+24,0,NOTE_BODY-24);
+        memcpy(b+24,modes,sizeof modes);
+        b[24+sizeof modes]=committed;
+        return 7;
+    }
     if(!memcmp(b,"TNOCGET1",8) || !memcmp(b,"TNOCPUT1",8)){
         if(active && !unlocked)return 0;
         int put=b[4]=='P';
@@ -251,7 +277,7 @@ int note_feed(uint8_t b,uint32_t now,const uint8_t *uid,uint8_t *out) {
     if(memcmp(body+8,uid,12) || get_be(body+NOTE_BODY)!=image_crc(body,NOTE_BODY)) return -1;
     int ok=access_request(body);
     if(!ok) memset(body+20,0,NOTE_BODY-20);
-    memcpy(body,ok==6?"TNOCLIN1":ok==5?"TNOUTMAP":ok==4?"TNSCLIN1":ok==3?"TNCYLIN1":ok==2?"TNPOLI01":ok?"TNNOTE01":"TNERROR1",8);
+    memcpy(body,ok==7?"TNOMLIN1":ok==6?"TNOCLIN1":ok==5?"TNOUTMAP":ok==4?"TNSCLIN1":ok==3?"TNCYLIN1":ok==2?"TNPOLI01":ok?"TNNOTE01":"TNERROR1",8);
     uint32_t crc=image_crc(body,NOTE_BODY);
     for(unsigned i=0;i<4;i++) body[NOTE_BODY+i]=(uint8_t)(crc>>(24-8*i));
     memcpy(out,packet,NOTE_PACKET);
