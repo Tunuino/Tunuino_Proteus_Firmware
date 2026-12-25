@@ -235,7 +235,70 @@ static void multi_tests(void){
     assert(!d.report.phase && !d.report.sync && d.report.fault==TR_TIMEOUT);
     puts("PASS: multitooth cam, EVO, F20C, measured Home, S14");
 }
+static void symmetry_tests(void){
+    for(unsigned id=135;id<=137;id++){
+        unsigned pitch=id==135?22:id==136?18:30;
+        unsigned n=pitch-(id==136?1:2);
+        for(unsigned start=0;start<n;start++){
+            decoder d;
+            trig_settings cfg={.crank=D1,.home=D2,.missing=255,.teeth=id};
+            assert(trigger_setup(&d,cfg));
+            uint32_t t=UINT_MAX-23000;
+            for(unsigned i=0;i<18*n;i++){
+                unsigned k=(start+i)%n;
+                trigger_edge(&d,t,false);
+                if(i<10*n)assert(!d.report.phase && !d.report.sync);
+                if(i==6*n || i==10*n)trigger_edge(&d,t+300,true);
+                if(i==11*n)assert(d.report.sync && d.report.phase && d.report.rpm==(30000+pitch/2)/pitch);
+                t+=1000*(k==n-1?pitch-n+1:1);
+            }
+            assert(!d.report.phase && !d.report.sync && d.report.losses==1);
+            cfg.home=OFF;assert(trigger_setup(&d,cfg));
+            for(unsigned i=0;i<8*n;i++){
+                trigger_edge(&d,t,false);
+                t+=1000*(i%n==n-1?pitch-n+1:1);
+                assert(!d.report.phase && !d.report.sync);
+            }
+            assert(d.report.rpm==(30000+pitch/2)/pitch);
+        }
+    }
+    puts("PASS: Renix even, Mini SPI and TDI symmetry, phase loss and rollover");
+}
+static void paired_tests(void){
+    // Tenths of a crank degree. Arbitrary bench offsets, not a TDC calibration.
+    const unsigned nb[]={0,1100,1800,2900,3600,4700,5400,6500};
+    const unsigned k20[]={0,300,600,900,1200,1500,1800,2100,2400,2700,3000,3300,3400};
+    const unsigned nbCam[]={0,3190,3600},kCam[]={0,1800,3600,5400,5950};
+    for(unsigned id=138;id<=139;id++){
+        unsigned n=id==138?8:26,m=id==138?3:5;
+        for(unsigned shift=25;shift<300;shift+=50){
+            decoder d;
+            trig_settings cfg={.crank=D1,.teeth=id,.missing=255};
+            assert(!trigger_setup(&d,cfg));cfg.home=D2;
+            assert(trigger_setup(&d,cfg));
+            uint32_t base=UINT_MAX-100000;
+            for(unsigned cycle=0;cycle<8;cycle++){
+                unsigned i=0,j=0;
+                while(i<n || j<m){
+                    unsigned a=i==n?7200:id==138?nb[i]:k20[i%13]+3600*(i/13);
+                    unsigned b=j==m?7200:shift+(id==138?nbCam[j]:kCam[j]);
+                    if(a<b){trigger_edge(&d,base+a*10,false);i++;}
+                    else{
+                        if(cycle<6)trigger_edge(&d,base+b*10,true);
+                        j++;
+                    }
+                }
+                if(cycle==5)assert(d.report.sync && d.report.phase && d.report.rpm==1667);
+                base+=72000;
+            }
+            assert(!d.report.phase && d.report.losses==1);
+        }
+    }
+    puts("PASS: NB and K20A2 paired traces, varied offsets, missing cam and rollover");
+}
 int main(void) {
+    symmetry_tests();
+    paired_tests();
     multi_tests();
     alternating();
     check_more();

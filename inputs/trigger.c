@@ -12,6 +12,8 @@ static const wheel profiles[]={
 #include "wheels.inc"
 };
 static const wheel *profile(unsigned id) {
+    if(id==138) id=33; // NB crank
+    if(id==139) id=46; // K20 crank
     return id<sizeof profiles/sizeof *profiles && profiles[id].count ? profiles+id : 0;
 }
 unsigned pattern_edges(trig_settings cfg) {
@@ -66,6 +68,28 @@ static void patterned(decoder *d,const wheel *w,uint32_t dt,unsigned kind) {
     }
     d->candidate=true;
 }
+// Independent cam train. Match its intervals against the measured crank period.
+// Only the endpoint of a complete train is a Home marker. Existing Home logic
+// still requires a second marker at exactly the same tooth after 720 degrees.
+static bool cam_marker(decoder *d,const wheel *crank,uint32_t now){
+    const wheel *cam=profile(d->cfg.teeth==138?43:67);
+    if(!d->cam_started){
+        d->cam_last=now;d->cam_started=true;return false;
+    }
+    uint32_t elapsed=now-d->cam_last;
+    d->cam_last=now;
+    uint32_t period=d->normal*(7200/crank->cycle);
+    unsigned i=d->cam_matches;
+    if(!fits(d,cam,i,elapsed,0,period)){
+        if(d->home_seen){trigger_drop(d,TR_HOME);return false;}
+        // The first three K-series gaps are identical. Keep a matching prefix.
+        d->cam_matches=fits(d,cam,0,elapsed,0,period)?1:0;
+        return false;
+    }
+    if(++d->cam_matches<cam->count)return false;
+    d->cam_matches=0;
+    return true;
+}
 static void pattern_input(decoder *d,const wheel *w,uint32_t now,bool home,bool falling) {
     trigger_tick(d,now);
     if(home && !d->cfg.home) return;
@@ -77,6 +101,10 @@ static void pattern_input(decoder *d,const wheel *w,uint32_t now,bool home,bool 
     }
     if(home && !w->dual) {
         if(!d->candidate) return;
+        if(d->cfg.teeth==138 || d->cfg.teeth==139){
+            if(now-d->last<20){trigger_drop(d,TR_AMBIGUOUS);return;}
+            if(!cam_marker(d,w,now))return;
+        }
         if(now-d->last<20 || (d->home_seen && d->home_slots!=home_count(w))){
             trigger_drop(d,TR_HOME);return;
         }
@@ -89,7 +117,7 @@ static void pattern_input(decoder *d,const wheel *w,uint32_t now,bool home,bool 
     }
     if(!d->seen){d->last=now;d->seen=true;return;}
     uint32_t dt=now-d->last;
-    if(dt<20 || (d->home_seen && now-d->home_time<20)){
+    if(dt<20 || (d->home_seen && now-d->home_time<20) || (d->cam_started && now-d->cam_last<20)){
         d->report.noise++;trigger_drop(d,TR_AMBIGUOUS);return;
     }
     d->last=now;
@@ -135,6 +163,9 @@ bool trigger_setup(decoder *d,trig_settings cfg) {
         d->report.fault=TR_CONFIG;return false;
     }
     if(cfg.missing==255){
+        if((cfg.teeth==138 || cfg.teeth==139) && !cfg.home){
+            d->report.fault=TR_CONFIG;return false;
+        }
         const wheel *w=profile(cfg.teeth);
         if(w && (cfg.teeth==126 || cfg.teeth==127)){
             unsigned gap=cfg.teeth==126?1:2, n=w->count+2*gap;
@@ -189,7 +220,7 @@ void trigger_drop(decoder *d,enum trig_fault why) {
 void trigger_tick(decoder *d,uint32_t now) {
     if(!d->seen) return;
     uint32_t wait=500000;
-    if(d->cfg.missing==255 && (d->cfg.teeth==124 || d->cfg.teeth==125 || d->cfg.teeth>=129)){
+    if(d->cfg.missing==255 && (d->cfg.teeth==124 || d->cfg.teeth==125 || (d->cfg.teeth>=129 && d->cfg.teeth<=134))){
         if(d->normal) wait=3*d->normal;
     }else if(d->cfg.missing==255){
         if(d->candidate){
