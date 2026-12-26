@@ -3,6 +3,8 @@
 #include "maps.h"
 #include <string.h>
 
+static uint8_t ic[256];
+static bool ic_loaded;
 static uint32_t read32(const uint8_t *p){
     return (uint32_t)p[0]<<24 | (uint32_t)p[1]<<16 | (uint32_t)p[2]<<8 | p[3];
 }
@@ -134,6 +136,7 @@ bool schedule_preview(const uint8_t *in,uint8_t *out,const struct engine_setting
     double effective=fuel_mg*60000000.0/flow/density;
     if(effective<0.5 || effective+dead+0.5>=period)return false;
     unsigned pulse=(unsigned)(effective+0.5)+dead;
+    if(ic_loaded&&(pulse>read32(ic+16)||dwell>read32(ic+20)))return false;
     int32_t position=tdc_position(r,offset,flip)*10%cycle;
     out[0]=2;out[1]=0;
     write32(out+4,period);write32(out+8,pulse);write32(out+12,dwell);
@@ -185,6 +188,37 @@ static bool curve(const uint8_t *p,int32_t input,unsigned ymin,unsigned ymax,int
     calibration_map m={x,&zero,y,n,1,n};
     return input>=x[0] && input<=x[n-1] && map_lookup(&m,input,0,output);
 }
+// IC01: fixed differential pressure, one saturated injector per cylinder,
+// active-high logic ignition. No profile grants permission to drive GPIO.
+
+bool ic_valid(const uint8_t *p){
+    if(!p||memcmp(p,"IC01",4)||p[4]!=1||p[5]!=1||p[6]<2||p[6]>12||p[7])return false;
+    unsigned flow=read32(p+8),pressure=read32(p+12),pulse=read32(p+16),charge=read32(p+20);
+    if(!flow||flow>100000||!pressure||pressure>10000||!pulse||pulse>1000000||!charge||charge>1000000)return false;
+    for(unsigned t=0;t<2;t++){
+        const uint8_t *q=p+24+100*t;
+        if(read32(q)!=p[6])return false;
+        for(unsigned j=0;j<12;j++){
+            unsigned x=read32(q+4+8*j),y=read32(q+8+8*j);
+            if(j>=p[6]){if(x||y)return false;continue;}
+            if(!x||x>32000||(j&&x<=read32(q+8*j-4))||
+               (t?(x!=read32(p+28+8*j)||!y||y>charge):y>=pulse))return false;
+        }
+    }
+    for(unsigned j=224;j<256;j++)if(p[j])return false;
+    return true;
+}
+void ic_load(const uint8_t *p){
+    ic_loaded=ic_valid(p);
+    if(ic_loaded)memcpy(ic,p,256);
+    else memset(ic,0,256);
+}
+bool ic_resolve(uint8_t *p,int32_t mv){
+    int32_t dead,dwell;
+    if(!ic_loaded||!curve(ic+24,mv,0,1000000,&dead)||!curve(ic+124,mv,1,1000000,&dwell))return false;
+    write32(p+16,read32(ic+8));write32(p+24,dead);write32(p+28,dwell);
+    return true;
+}
 bool schedule_resolve(uint8_t *p){
     const uint8_t *cfg=p+BASE_PLAN;
     if(!sample || sample_now-sample->ms>MAX_AGE_MS || memcmp(cfg,"SD01",4))return false;
@@ -199,8 +233,8 @@ bool schedule_resolve(uint8_t *p){
        (configured?(av!=wb[4] || rail!=wb[6] || (invalid&1)):
                        !curve(cfg+8,sample->value[av],1,2000000,&pa)) ||
        (!(has_engine && es[136]) && !curve(cfg+140,sample->value[at],100000,1000000,&mk)) ||
-       !curve(cfg+272,mv,0,1000000,&dead) ||
-       !curve(cfg+404,mv,1,1000000,&dwell))return false;
+       (!ic_loaded && (!curve(cfg+272,mv,0,1000000,&dead) ||
+       !curve(cfg+404,mv,1,1000000,&dwell))))return false;
     if(has_engine){
         write32(p,read32(es+68));
         if(es[136]){
@@ -210,6 +244,7 @@ bool schedule_resolve(uint8_t *p){
     }
     if(configured)pa=(int32_t)feedback.pa;
     write32(p+4,pa);write32(p+8,(mk+500)/1000);
+    if(ic_loaded)return ic_resolve(p,mv);
     write32(p+24,dead);write32(p+28,dwell);
     return true;
 }

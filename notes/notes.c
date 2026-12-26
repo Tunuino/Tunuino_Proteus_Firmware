@@ -45,7 +45,9 @@ enum { WB_OFFSET=1768 };
 // Session-only map overrides. Never included in an unrelated flash write.
 static uint8_t staged[3][WB_OFFSET];
 static unsigned pending_maps;
-static uint8_t drafts[2][256];
+extern bool ic_valid(const uint8_t *);
+extern void ic_load(const uint8_t *);
+static uint8_t drafts[3][256];
 static unsigned pending_profiles;
 _Static_assert(WB_OFFSET+WB_SIZE<TEXT_SIZE,"sensor calibration storage");
 static int journal(uint8_t *body,int write,unsigned offset) {
@@ -82,12 +84,13 @@ static int journal(uint8_t *body,int write,unsigned offset) {
     uint32_t seq=last?last->seq:0;
     uint8_t *text=body+24;
     int engine=offset==4 && write==21;
-    int sensor=offset==4 && (write==16 || engine);
+    int actuator=offset==4 && write==23;
+    int sensor=offset==4 && (write==16 || engine || actuator);
     int edit=offset==4 && write>=10 && write<=12;
     int bundle=offset==4 && last && last->magic==SET;
-    const uint8_t *profile=bundle?last[engine || write==22?-3:-1].text+WB_OFFSET:NULL;
-    if(offset==4 && write==18){wb_load(profile);es_load(bundle?last[-3].text+WB_OFFSET:NULL);return 1;}
-    if(offset==4 && (write==17 || write==22)){
+    const uint8_t *profile=bundle?last[engine || write==22?-3:(actuator || write==24?-2:-1)].text+WB_OFFSET:NULL;
+    if(offset==4 && write==18){ic_load(bundle?last[-2].text+WB_OFFSET:NULL);wb_load(profile);es_load(bundle?last[-3].text+WB_OFFSET:NULL);return 1;}
+    if(offset==4 && (write==17 || write==22 || write==24)){
         memcpy(body+20,&seq,4);
         memset(text,0,TEXT_SIZE);
         if(profile)memcpy(text,profile,WB_SIZE);
@@ -147,8 +150,8 @@ static int journal(uint8_t *body,int write,unsigned offset) {
                     memset(&n,0,sizeof n);n.magic=PART+j;n.seq=seq+1;n.valid=VALID;
                     if(edit && write==10+j)memcpy(n.text,text,TEXT_SIZE);
                     else if(bundle)memcpy(n.text,last[j-3].text,TEXT_SIZE);
-                    if(j==0 || j==2){
-                        if(sensor && j==(engine?0:2))memcpy(n.text+WB_OFFSET,text,WB_SIZE);
+                    {
+                        if(sensor && j==(engine?0:actuator?1:2))memcpy(n.text+WB_OFFSET,text,WB_SIZE);
                         else if(bundle)memcpy(n.text+WB_OFFSET,last[j-3].text+WB_OFFSET,WB_SIZE);
                     }
                     n.crc=image_crc((const uint8_t*)&n,offsetof(note_t,crc));
@@ -168,7 +171,7 @@ static int journal(uint8_t *body,int write,unsigned offset) {
         }
     }
     memcpy(body+20,&seq,4);
-    if(sensor){memset(text,0,TEXT_SIZE);memcpy(text,last[engine?-3:-1].text+WB_OFFSET,WB_SIZE);}
+    if(sensor){memset(text,0,TEXT_SIZE);memcpy(text,last[engine?-3:actuator?-2:-1].text+WB_OFFSET,WB_SIZE);}
     else if(edit)memcpy(text,last[write-13].text,WB_OFFSET);
     else if(last) memcpy(text,last->text,TEXT_SIZE);
     else memset(text,0,TEXT_SIZE);
@@ -177,7 +180,7 @@ static int journal(uint8_t *body,int write,unsigned offset) {
 
 static uint8_t packet[NOTE_PACKET];
 void wb_boot(void){
-    wb_load(NULL);
+    wb_load(NULL);ic_load(NULL);
     journal(packet+2,18,4);
 }
 static unsigned have;
@@ -202,7 +205,7 @@ static int restore_pending=1,restore_profiles;
 void restore_control_maps(void){
     if(restore_profiles){
         restore_profiles=0;
-        wb_load(NULL);es_load(NULL);
+        wb_load(NULL);es_load(NULL);ic_load(NULL);
         journal(policy,18,4);
     }
     if(restore_pending && !timed_busy()){
@@ -341,16 +344,16 @@ static int access_request(uint8_t *b) {
     }
     if(!memcmp(b,"TNESGET1",8)||!memcmp(b,"TNESSET1",8)||!memcmp(b,"TNESSAV1",8)){
         unsigned id=b[24],read=b[4]=='G',save=b[5]=='A';
-        if(id<3 || id>4 || (active && !unlocked))return 0;
+        if(id<3 || id>5 || (active && !unlocked))return 0;
         unsigned index=id-3,bit=1u<<index;
-        if(!journal(policy,index?17:22,4))return 0;
+        if(!journal(policy,index==2?24:index?17:22,4))return 0;
         int permanent=1;
         if(read)memcpy(b+20,policy+20,NOTE_BODY-20);
         else{
             if(timed_busy() || memcmp(policy+20,b+20,4))return 0;
             for(unsigned i=25+256;i<NOTE_BODY;i++)if(b[i])return 0;
             memmove(b+24,b+25,256);b[280]=0;
-            if(index?(!wb_profile_valid(b+24)||!es_accept_wb(b+24)):!es_accept(b+24))return 0;
+            if(index==2?!ic_valid(b+24):index?(!wb_profile_valid(b+24)||!es_accept_wb(b+24)):!es_accept(b+24))return 0;
             if(save && (!(pending_profiles&bit)||memcmp(drafts[index],b+24,256)))return 0;
             int same=!memcmp(policy+24,b+24,256);
             // Do not change engine geometry or routing during rotation.
@@ -361,10 +364,10 @@ static int access_request(uint8_t *b) {
                 memcpy(drafts[index],b+24,256);pending_profiles|=bit;
                 permanent=0;
             }else{
-                if(!same && !journal(b,index?16:21,4))return 0;
+                if(!same && !journal(b,index==2?23:index?16:21,4))return 0;
                 pending_profiles&=~bit;
             }
-            if(index)wb_load(b+24);else es_load(b+24);
+            if(index==2)ic_load(b+24);else if(index)wb_load(b+24);else es_load(b+24);
         }
         memmove(b+25,b+24,TEXT_SIZE-1);b[24]=id;
         return permanent?10:13;

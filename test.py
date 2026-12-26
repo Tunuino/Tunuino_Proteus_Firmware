@@ -14,7 +14,7 @@ def feed(data):
             replies.append(response.raw)
     return replies
 request=frame(b"TUNUINO?")
-body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,60])+b'TN01'+uid
+body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,61])+b'TN01'+uid
 expected=frame(body)
 for i in range(len(request)):
     bad=bytearray(request)
@@ -48,7 +48,7 @@ for i in range(len(stat)):
     bad=bytearray(stat)
     bad[i]^=1
     assert not feed(bad)
-assert inspect_board(BenchPort())==("0.1.60",uid.hex().upper(),(0,3,4))
+assert inspect_board(BenchPort())==("0.1.61",uid.hex().upper(),(0,3,4))
 assert feed(info+request)==[frame(b"TNINFO01"+bytes(6)+bytes([15])+bytes(5)+uid),expected]
 print("PASS: TNSTAT01 counters, damaged frames, UID and bench client")
 
@@ -935,3 +935,27 @@ tick+=44000
 step(ticket,0)
 assert hits.value==7
 print('PASS: engine activity between unloaded steps invalidates session')
+
+def ic_curve(a,b):
+    return struct.pack('>5I',2,10000,a,14000,b).ljust(100,bytes(1))
+ic=(b'IC01'+bytes([1,1,2,0])+struct.pack('>4I',480,300,12000,3300)+ic_curve(1200,600)+ic_curve(3200,2100)).ljust(256,bytes(1))
+rev,blank_ic=esp(5)
+assert not any(blank_ic)
+for off,val in [(5,0),(6,13),(28,255),(128,0xff),(132,255),(225,1)]:
+    esp(5,b'TNESSET1',rev,ic[:off]+bytes([val])+ic[off+1:],b'TNERROR1')
+busy.value=1
+esp(5,b'TNESSET1',rev,ic,b'TNERROR1')
+busy.value=0
+assert stage(5,rev,ic)==(rev,ic)
+assert commit(5,rev,ic)==(rev+1,ic)
+notes.note_reset()
+notes.wb_boot()
+assert esp(5)==(rev+1,ic) and esp(3)[1]==es and esp(4)[1]==cal_wb
+plan_ic=c.create_string_buffer(40)
+assert notes.ic_resolve(plan_ic,12000)
+assert struct.unpack_from('>4I',plan_ic.raw,16)==(480,0,900,2650)
+assert not notes.ic_resolve(plan_ic,9999)
+assert not notes.ic_resolve(plan_ic,14001)
+assert tm(1,rev+1,planes[1])==(rev+1,planes[1])
+assert esp(5)[1]==ic
+print("PASS: injector and coil IC01, voltage resolution, flash and profile isolation")
