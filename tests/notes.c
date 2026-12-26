@@ -60,3 +60,5 @@ int legacy_intact(unsigned bank,unsigned slot){
     for(size_t i=0;i<sizeof(note_t);i++)if(p[i]!=0x68)return 0;
     return 1;
 }
+
+unsigned fixture_count,fixture_slot;

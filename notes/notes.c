@@ -213,7 +213,10 @@ void restore_control_maps(void){
 extern void bench_stop(void);
 extern int bench_request(uint8_t *,const uint8_t *);
 extern const uint8_t *bench_geometry(void);
-void note_reset(void) { bench_stop(); if(pending_profiles)restore_profiles=1;pending_profiles=0;pending_maps=0;restore_pending=1;maps_discard();have=issued=unlocked=0; }
+static unsigned fixture_armed,fixture_k,fixture_used;
+static uint32_t fixture_at,fixture_last;
+static uint8_t fixture_token[16];
+void note_reset(void) { fixture_armed=0; bench_stop(); if(pending_profiles)restore_profiles=1;pending_profiles=0;pending_maps=0;restore_pending=1;maps_discard();have=issued=unlocked=0; }
 static int proof(const uint8_t *body) {
     if(!issued) return 0;
     issued=0;
@@ -428,6 +431,32 @@ static int access_request(uint8_t *b) {
         memset(b+116,0,NOTE_BODY-116);
         return 6;
     }
+    // The operator must independently isolate all loads. No connection
+    // sensing is available. The ticket is short lived and consumed on use.
+    unsigned armed=fixture_armed;
+    fixture_armed=0;
+    if(!memcmp(b,"TNFXARM1",8)||!memcmp(b,"TNFXONE1",8)){
+        extern int fixture_once(unsigned);
+        extern uint32_t bench_voltage(void);
+        unsigned k=b[20],mv=bench_voltage();
+        if((active&&!unlocked)||k>=24||b[21]!=routes[k].cavity||
+           memcmp(b+22,"NOLOAD07",8)||!tdc_idle()||timed_busy()||
+           (snapshot && (snapshot->rpm||snapshot->sync))||
+           pending_profiles||pending_maps||mv<11000||mv>14500||
+           (fixture_used && last_byte-fixture_last<2000u))return 0;
+        for(unsigned j=46;j<NOTE_BODY;j++)if(b[j])return 0;
+        if(b[4]=='A'){
+            if(!challenge(fixture_token))return 0;
+            fixture_k=k;fixture_at=last_byte;fixture_armed=1;
+            memcpy(b+30,fixture_token,16);
+            return 16;
+        }
+        if(!armed||fixture_k!=k||last_byte-fixture_at>1500u||
+           memcmp(b+30,fixture_token,16))return 0;
+        fixture_used=1;fixture_last=last_byte;
+        if(!fixture_once(k))return 0;
+        return 17;
+    }
     if(!memcmp(b,"TNIOCHK1",8)){
         extern void bench_pads(uint8_t *);
         extern uint32_t bench_voltage(void);
@@ -529,7 +558,7 @@ int note_feed(uint8_t b,uint32_t now,const uint8_t *uid,uint8_t *out) {
     if(memcmp(body+8,uid,12) || get_be(body+NOTE_BODY)!=image_crc(body,NOTE_BODY)) return -1;
     int ok=access_request(body);
     if(!ok) memset(body+20,0,NOTE_BODY-20);
-    memcpy(body,ok==15?"TNIOOBS1":ok==14?"TNIORAM1":ok==13?"TNRMLIN1":ok==12?"TNWBLIN1":ok==11?"TNATLIN1":ok==10?"TNTMLIN1":ok==9?"TNMAPOK1":ok==8?"TNALLIN1":ok==7?"TNOMLIN1":ok==6?"TNOCLIN1":ok==5?"TNOUTMAP":ok==4?"TNSCLIN1":ok==3?"TNCYLIN1":ok==2?"TNPOLI01":ok?"TNNOTE01":"TNERROR1",8);
+    memcpy(body,ok==17?"TNFXEND1":ok==16?"TNFXACK1":ok==15?"TNIOOBS1":ok==14?"TNIORAM1":ok==13?"TNRMLIN1":ok==12?"TNWBLIN1":ok==11?"TNATLIN1":ok==10?"TNTMLIN1":ok==9?"TNMAPOK1":ok==8?"TNALLIN1":ok==7?"TNOMLIN1":ok==6?"TNOCLIN1":ok==5?"TNOUTMAP":ok==4?"TNSCLIN1":ok==3?"TNCYLIN1":ok==2?"TNPOLI01":ok?"TNNOTE01":"TNERROR1",8);
     uint32_t crc=image_crc(body,NOTE_BODY);
     for(unsigned i=0;i<4;i++) body[NOTE_BODY+i]=(uint8_t)(crc>>(24-8*i));
     memcpy(out,packet,NOTE_PACKET);

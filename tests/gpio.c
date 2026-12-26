@@ -43,6 +43,9 @@ int main(void){
         assert(output_conflicts()==bit);
         assert(p->BSRR==(1u<<(16+pin[k])));
         assert(output_fixture_write(k,true) && p->BSRR==(1u<<pin[k]));
+        fixture_release(k,1u<<pin[k]);
+        assert(!owned && !p->MODER && p->OTYPER==(1u<<pin[k]) && p->BSRR==(1u<<(16+pin[k])));
+        assert(output_prepare(bit));
         assert(!output_fixture_write(24,true) && !owned && p->BSRR==(1u<<(16+pin[k])));
     }
     assert(!output_prepare(0) && !output_prepare(1u<<24));

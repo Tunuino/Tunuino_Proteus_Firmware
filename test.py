@@ -14,7 +14,7 @@ def feed(data):
             replies.append(response.raw)
     return replies
 request=frame(b"TUNUINO?")
-body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,57])+b'TN01'+uid
+body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,58])+b'TN01'+uid
 expected=frame(body)
 for i in range(len(request)):
     bad=bytearray(request)
@@ -48,7 +48,7 @@ for i in range(len(stat)):
     bad=bytearray(stat)
     bad[i]^=1
     assert not feed(bad)
-assert inspect_board(BenchPort())==("0.1.57",uid.hex().upper(),(0,3,4))
+assert inspect_board(BenchPort())==("0.1.58",uid.hex().upper(),(0,3,4))
 assert feed(info+request)==[frame(b"TNINFO01"+bytes(6)+bytes([15])+bytes(5)+uid),expected]
 print("PASS: TNSTAT01 counters, damaged frames, UID and bench client")
 
@@ -842,3 +842,44 @@ busy.value=1
 assert output_check(CylinderPort(),uid.hex())[:2]==(1,0)
 busy.value=0
 print("PASS: observation only, all 24 pads, stale/missing supply, trigger activity")
+
+def fixture(cmd=b'TNFXARM1',k=0,j=3,token=bytes(16),expected=b'TNERROR1'):
+    req=cmd+uid+bytes([k,j])+b'NOLOAD07'+token
+    result,out=exchange(frame(req.ljust(2056,bytes(1))))
+    assert result==2 and out.raw[2:10]==expected,(out.raw[:32],expected)
+    return out.raw[32:48]
+hits=c.c_uint.in_dll(notes,'fixture_count')
+fire=b'TNFXONE1'
+fixture()
+report[2]=0
+report[22]=15000
+notes.schedule_sample(report,1001)
+fixture()
+report[22]=12500
+notes.schedule_sample(report,1001)
+notes.fake_edge(0,0,0)
+busy.value=1
+fixture()
+busy.value=0
+fixture(k=24)
+fixture(j=4)
+fixture(fire)
+token=fixture(expected=b'TNFXACK1')
+fixture(fire,1,35,token)
+fixture(fire,token=token)
+token=fixture(expected=b'TNFXACK1')
+tick+=32000
+fixture(fire,token=token)
+token=fixture(expected=b'TNFXACK1')
+notes.note_reset()
+fixture(fire,token=token)
+assert hits.value==0
+for k,j in [(0,3),(1,35),(23,25)]:
+    tick+=44000
+    token=fixture(k=k,j=j,expected=b'TNFXACK1')
+    fixture(fire,k,j,token,b'TNFXEND1')
+    assert c.c_uint.in_dll(notes,'fixture_slot').value==k
+    fixture(fire,k,j,token)
+    fixture()
+assert hits.value==3
+print("PASS: unloaded fixture gating, expiry, reset, replay, cooldown and channel binding")

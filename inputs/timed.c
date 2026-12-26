@@ -304,3 +304,42 @@ void bench_pads(uint8_t *p){
     for(unsigned k=0;k<24;k++)
         p[k]=((levels>>k)&1u)|(((latched_high>>k)&1u)<<1)|(((conflict>>k)&1u)<<2);
 }
+
+extern int tdc_idle(void);
+// One synchronous isolated fixture pulse. No USB, flash or scheduler service
+// between edges. A second loop limit covers a stopped TIM2 counter.
+int fixture_once(unsigned k){
+    if(k>=24 || timed_busy() || !tdc_idle())return 0;
+#ifdef STM32F427xx
+    unsigned key=lock();
+    output_pin p=pins[k];
+    unsigned type=p.port->OTYPER&(1u<<p.pin);
+    int ok=0;
+    if(!owned && (TIM2->CR1&TIM_CR1_CEN) && TIM2->PSC==47 &&
+       TIM2->ARR==0xffffffffu && !(CoreDebug->DHCSR&CoreDebug_DHCSR_C_DEBUGEN_Msk) &&
+       tdc_idle() && output_prepare(1u<<k)){
+        __DSB();
+        if(!(p.port->IDR&(1u<<p.pin)) && tdc_idle() && output_fixture_write(k,true)){
+            __DSB();
+            uint32_t start=clock_us(),elapsed=0;
+            unsigned high=0;
+            for(unsigned guard=0;guard<4096 && elapsed<100;guard++){
+                high|=p.port->IDR&(1u<<p.pin);
+                elapsed=clock_us()-start;
+            }
+            p.port->BSRR=1u<<(16+p.pin);
+            __DSB();
+            ok=high && elapsed>=100 && elapsed<110 && tdc_idle();
+        }
+        fixture_release(k,type);
+        __DSB();
+        if(p.port->IDR&(1u<<p.pin))ok=0;
+    }
+    release(key);
+    return ok;
+#else
+    extern unsigned fixture_count,fixture_slot;
+    fixture_count++;fixture_slot=k;
+    return 1;
+#endif
+}

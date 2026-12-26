@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 // Proteus F427 v0.7. Interleaved LS / IGN, in cylinder order, not firing order.
-// No USB command configures physical pins. Production binding requires a
+// Only the isolated single-shot diagnostic may temporarily own one pin. Production binding requires a
 // verified harness, active levels and independent hardware shutdown.
 #if defined(STM32F427xx) || defined(GPIO_MODEL)
 typedef struct {GPIO_TypeDef *port;unsigned pin;} output_pin;
@@ -65,7 +65,14 @@ static inline bool output_fixture_write(unsigned k,bool high){
     p.port->BSRR=1u<<(p.pin+(high?0:16));
     return true;
 }
-// TIM2 diagnostics are always virtual even when the board layer is present.
+// Return the previously checked input to input mode after forcing low.
+static inline void fixture_release(unsigned k,unsigned previous_type){
+    output_pin p=pins[k];
+    output_shutdown();
+    p.port->MODER&=~(3u<<(2*p.pin));
+    p.port->OTYPER=(p.port->OTYPER&~(1u<<p.pin))|previous_type;
+}
+// The normal timing engine remains virtual.
 static void output_write(unsigned k,bool high){(void)k;(void)high;}
 #else
 static uint32_t latched_high;
