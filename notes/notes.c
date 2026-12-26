@@ -214,9 +214,12 @@ extern void bench_stop(void);
 extern int bench_request(uint8_t *,const uint8_t *);
 extern const uint8_t *bench_geometry(void);
 static unsigned fixture_armed,fixture_k,fixture_used;
+static uint8_t repeat_order[24],repeat_ticket[16];
+static unsigned repeat_len,repeat_index;
+static uint32_t repeat_at;
 static uint32_t fixture_at,fixture_last;
 static uint8_t fixture_token[16];
-void note_reset(void) { fixture_armed=0; bench_stop(); if(pending_profiles)restore_profiles=1;pending_profiles=0;pending_maps=0;restore_pending=1;maps_discard();have=issued=unlocked=0; }
+void note_reset(void) { repeat_len=0; fixture_armed=0; timed_cancel(); bench_stop(); if(pending_profiles)restore_profiles=1;pending_profiles=0;pending_maps=0;restore_pending=1;maps_discard();have=issued=unlocked=0; }
 static int proof(const uint8_t *body) {
     if(!issued) return 0;
     issued=0;
@@ -295,6 +298,7 @@ static int cylinder_query(uint8_t *b){
     return 3;
 }
 static int access_request(uint8_t *b) {
+    if(!memcmp(b,"TNFXOFF1",8)){repeat_len=fixture_armed=0;return 18;}
     if(!memcmp(b,"TNIOSIM1",8) && b[20]==2){bench_stop();b[20]=0;return 14;}
     if(!journal(policy,0,2)) { unlocked=0; return 0; }
     int active=policy[24];
@@ -435,9 +439,45 @@ static int access_request(uint8_t *b) {
     // sensing is available. The ticket is short lived and consumed on use.
     unsigned armed=fixture_armed;
     fixture_armed=0;
+    // A repeat session stores only a channel order. No timer can emit another
+    // pulse. Each step needs the previous reply and a fresh host request.
+    if(!memcmp(b,"TNFXSEQ1",8)||!memcmp(b,"TNFXNXT1",8)){
+        extern int fixture_once(unsigned);
+        extern uint32_t bench_voltage(void);
+        unsigned len=repeat_len,mv=bench_voltage();
+        repeat_len=0;
+        if((active&&!unlocked)||!tdc_idle()||timed_busy()||
+           (snapshot&&(snapshot->rpm||snapshot->sync))||
+           pending_profiles||pending_maps||mv<11000||mv>14500||
+           memcmp(b+20,"NOLOAD07",8))return 0;
+        if(b[4]=='S'){
+            len=b[28];
+            if(!len||len>24)return 0;
+            uint32_t seen=0;
+            for(unsigned i=0;i<len;i++){
+                unsigned k=b[29+i*2];
+                if(k>=24 || routes[k].cavity!=b[30+i*2] || (seen&(1u<<k)))return 0;
+                seen|=1u<<k;repeat_order[i]=k;
+            }
+            repeat_index=0;
+        }else{
+            if(!len||last_byte-repeat_at>12500u||
+               memcmp(b+80,repeat_ticket,16)||b[28]!=repeat_order[repeat_index]||
+               (fixture_used && last_byte-fixture_last<2000u))return 0;
+            fixture_used=1;fixture_last=last_byte;
+            if(!fixture_once(b[28]))return 0;
+            repeat_index=(repeat_index+1)%len;
+        }
+        if(!challenge(repeat_ticket))return 0;
+        repeat_at=last_byte;repeat_len=len;
+        b[77]=repeat_order[repeat_index];
+        memcpy(b+80,repeat_ticket,16);
+        return b[4]=='S'?19:20;
+    }
     if(!memcmp(b,"TNFXARM1",8)||!memcmp(b,"TNFXONE1",8)){
         extern int fixture_once(unsigned);
         extern uint32_t bench_voltage(void);
+        repeat_len=0;
         unsigned k=b[20],mv=bench_voltage();
         if((active&&!unlocked)||k>=24||b[21]!=routes[k].cavity||
            memcmp(b+22,"NOLOAD07",8)||!tdc_idle()||timed_busy()||
@@ -558,7 +598,7 @@ int note_feed(uint8_t b,uint32_t now,const uint8_t *uid,uint8_t *out) {
     if(memcmp(body+8,uid,12) || get_be(body+NOTE_BODY)!=image_crc(body,NOTE_BODY)) return -1;
     int ok=access_request(body);
     if(!ok) memset(body+20,0,NOTE_BODY-20);
-    memcpy(body,ok==17?"TNFXEND1":ok==16?"TNFXACK1":ok==15?"TNIOOBS1":ok==14?"TNIORAM1":ok==13?"TNRMLIN1":ok==12?"TNWBLIN1":ok==11?"TNATLIN1":ok==10?"TNTMLIN1":ok==9?"TNMAPOK1":ok==8?"TNALLIN1":ok==7?"TNOMLIN1":ok==6?"TNOCLIN1":ok==5?"TNOUTMAP":ok==4?"TNSCLIN1":ok==3?"TNCYLIN1":ok==2?"TNPOLI01":ok?"TNNOTE01":"TNERROR1",8);
+    memcpy(body,ok==20?"TNFXRUN1":ok==19?"TNFXRDY1":ok==18?"TNFXOFF1":ok==17?"TNFXEND1":ok==16?"TNFXACK1":ok==15?"TNIOOBS1":ok==14?"TNIORAM1":ok==13?"TNRMLIN1":ok==12?"TNWBLIN1":ok==11?"TNATLIN1":ok==10?"TNTMLIN1":ok==9?"TNMAPOK1":ok==8?"TNALLIN1":ok==7?"TNOMLIN1":ok==6?"TNOCLIN1":ok==5?"TNOUTMAP":ok==4?"TNSCLIN1":ok==3?"TNCYLIN1":ok==2?"TNPOLI01":ok?"TNNOTE01":"TNERROR1",8);
     uint32_t crc=image_crc(body,NOTE_BODY);
     for(unsigned i=0;i<4;i++) body[NOTE_BODY+i]=(uint8_t)(crc>>(24-8*i));
     memcpy(out,packet,NOTE_PACKET);

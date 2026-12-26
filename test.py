@@ -14,7 +14,7 @@ def feed(data):
             replies.append(response.raw)
     return replies
 request=frame(b"TUNUINO?")
-body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,58])+b'TN01'+uid
+body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,59])+b'TN01'+uid
 expected=frame(body)
 for i in range(len(request)):
     bad=bytearray(request)
@@ -48,7 +48,7 @@ for i in range(len(stat)):
     bad=bytearray(stat)
     bad[i]^=1
     assert not feed(bad)
-assert inspect_board(BenchPort())==("0.1.58",uid.hex().upper(),(0,3,4))
+assert inspect_board(BenchPort())==("0.1.59",uid.hex().upper(),(0,3,4))
 assert feed(info+request)==[frame(b"TNINFO01"+bytes(6)+bytes([15])+bytes(5)+uid),expected]
 print("PASS: TNSTAT01 counters, damaged frames, UID and bench client")
 
@@ -414,6 +414,16 @@ tooth(500000,0)
 assert timer(3)["timer"]=="running"
 advance_clock(520000)
 assert timer(2)["timer"]=="sync_lost" and not pins.value
+tooth(540000,0)
+assert timer(3)["timer"]=="running"
+for n in range(1,21):
+    advance_clock(540000+n*1000)
+    tooth(540000+n*1000,n)
+    if pins.value:break
+assert pins.value
+notes.note_reset()
+assert not pins.value and not target.value and not notes.timed_busy()
+print("PASS: session reset cancels continuous diagnostic while active")
 tooth(600000,0)
 assert timer(3)["timer"]=="running"
 for n in range(1,502):
@@ -885,3 +895,35 @@ for k,j in [(0,3),(1,35),(23,25)]:
     fixture()
 assert hits.value==3
 print("PASS: unloaded fixture gating, expiry, reset, replay, cooldown and channel binding")
+
+def sequence(cmd,body,expected):
+    result,out=exchange(frame((cmd+uid+b'NOLOAD07'+body).ljust(2056,bytes(1))))
+    assert result==2 and out.raw[2:10]==expected,(out.raw[:32],expected)
+    return out.raw[82:98]
+def seqstart():
+    return sequence(b'TNFXSEQ1',bytes([2,0,3,1,35]),b'TNFXRDY1')
+def step(ticket,k,ok=False):
+    return sequence(b'TNFXNXT1',bytes([k]).ljust(52,bytes(1))+ticket,b'TNFXRUN1' if ok else b'TNERROR1')
+sequence(b'TNFXSEQ1',bytes([2,0,3,0,3]),b'TNERROR1')
+ticket=seqstart()
+tick+=44000
+step(ticket,1)
+step(ticket,0)
+assert hits.value==3
+ticket=seqstart()
+for k in (0,1,0,1):
+    tick+=44000
+    ticket=step(ticket,k,True)
+assert hits.value==7
+step(ticket,0)
+ticket=seqstart()
+tick+=260000
+step(ticket,0)
+ticket=seqstart()
+sequence(b'TNFXOFF1',b'',b'TNFXOFF1')
+step(ticket,0)
+ticket=seqstart()
+notes.note_reset()
+step(ticket,0)
+assert hits.value==7
+print('PASS: unloaded cyclic order, cooldown, expiry, cancellation and reset')
