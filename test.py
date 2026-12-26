@@ -858,6 +858,8 @@ fixture()
 report[22]=12500
 notes.schedule_sample(report,1001)
 notes.fake_edge(0,0,0)
+fixture()
+notes.tdc_snapshot(None)
 busy.value=1
 fixture()
 busy.value=0
