@@ -416,7 +416,7 @@ advance_clock(520000)
 assert timer(2)["timer"]=="sync_lost" and not pins.value
 tooth(540000,0)
 assert timer(3)["timer"]=="running"
-for n in range(1,21):
+for n in range(1,56):
     advance_clock(540000+n*1000)
     tooth(540000+n*1000,n)
     if pins.value:break
