@@ -72,7 +72,45 @@ static inline void fixture_release(unsigned k,unsigned previous_type){
     p.port->MODER&=~(3u<<(2*p.pin));
     p.port->OTYPER=(p.port->OTYPER&~(1u<<p.pin))|previous_type;
 }
-// The normal timing engine remains virtual.
+// Separate from diagnostic GPIO ownership. No USB/profile switch can arm
+// this backend. No qualified harness or independent cutout on this build.
+typedef struct {
+    uint32_t active_high, max_us[24], min_off_us[24];
+    bool (*inhibit_ok)(void);
+} engine_binding;
+static const engine_binding *binding;
+static uint32_t engine_mask,engine_on,last_off[24],on_since[24];
+static inline void engine_release(void){
+    if(engine_mask)output_shutdown();
+    engine_mask=engine_on=0;
+    binding=0;
+}
+static inline bool engine_claim(const engine_binding *profile,unsigned count,uint32_t now){
+    if(engine_mask||owned||!profile||!count||count>12||!profile->inhibit_ok||
+       !profile->inhibit_ok())return false;
+    uint32_t mask=(1u<<(2*count))-1;
+    if(profile->active_high!=mask)return false;
+    for(unsigned i=0;i<2*count;i++){
+        if(!profile->max_us[i]||!profile->min_off_us[i]||
+           profile->max_us[i]>0x7fffffffu||profile->min_off_us[i]>0x7fffffffu)return false;
+        last_off[i]=now;
+    }
+    if(!output_prepare(mask))return false;
+    engine_mask=mask;binding=profile;engine_on=0;
+    return true;
+}
+static inline bool engine_edge(unsigned k,bool high,uint32_t now,uint32_t width){
+    if(!binding||k>=24||owned!=engine_mask||!(engine_mask&(1u<<k))||
+       !binding->inhibit_ok()||high==((engine_on&(1u<<k))!=0)||
+       (high && (!width||width>binding->max_us[k]||now-last_off[k]<binding->min_off_us[k]))||
+       (!high && now-on_since[k]>binding->max_us[k])||
+       !output_fixture_write(k,high)){
+        engine_release();return false;
+    }
+    if(high)on_since[k]=now;else last_off[k]=now;
+    engine_on^=1u<<k;
+    return true;
+}
 static void output_write(unsigned k,bool high){(void)k;(void)high;}
 #else
 static uint32_t latched_high;

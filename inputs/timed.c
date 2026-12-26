@@ -142,6 +142,11 @@ static void service(void){
                 s->start+=interval;
                 if((int32_t)(s->stop-clock_us())<=0){finish(LATE);return;}
             }else if((int32_t)(s->start-at)<=0){finish(BAD_PAIR);return;}
+#ifdef STM32F427xx
+            if(engine_mask){
+                if(!engine_edge(k,!on,clock_us(),s->width)){finish(BAD_PAIR);return;}
+            }else
+#endif
             output_write(k,!on);
             channels^=mask;executed++;
             at=on?s->start:s->stop;
@@ -151,6 +156,9 @@ static void service(void){
     compare(next);
 }
 static void finish(unsigned result){
+#ifdef STM32F427xx
+    engine_release();
+#endif
     if(stream)for(unsigned k=0;k<nslots;k++)output_write(k,false);
     stream=false;
     disable_compare();
@@ -310,6 +318,9 @@ extern int tdc_idle(void);
 // between edges. A second loop limit covers a stopped TIM2 counter.
 int fixture_once(unsigned k){
     if(k>=24 || timed_busy() || !tdc_idle())return 0;
+#ifdef STM32F427xx
+    if(engine_mask)return 0;
+#endif
 #ifdef STM32F427xx
     unsigned key=lock();
     output_pin p=pins[k];

@@ -243,7 +243,17 @@ static int proof(const uint8_t *body) {
 }
 static uint32_t get_be(const uint8_t *p);
 static const trig_report *snapshot;
-void tdc_snapshot(const trig_report *r){snapshot=r;}
+void tdc_snapshot(const trig_report *r){
+    snapshot=r;
+    if(repeat_len||fixture_armed){
+        extern uint32_t bench_voltage(void);
+        unsigned mv=bench_voltage();
+        if(!r||r->rpm||r->sync||!tdc_idle()||timed_busy()||mv<11000||mv>14500||
+           pending_profiles||pending_maps||(repeat_len && last_byte-repeat_at>12500u)){
+            repeat_len=fixture_armed=0;
+        }
+    }
+}
 // Read-only last-edge diagnostic. Never infer compression from a 360-degree crank.
 static int cylinder_query(uint8_t *b){
     unsigned offset,flip;

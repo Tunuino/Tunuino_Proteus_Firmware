@@ -15,6 +15,8 @@ static struct {uint32_t AHB1ENR;} clocks;
 #define RCC_AHB1ENR_GPIODEN 8
 #define RCC_AHB1ENR_GPIOGEN 64
 #include "../inputs/outputs.h"
+static bool interlock;
+static bool permit(void){return interlock;}
 int main(void){
     output_init();
     assert(clocks.AHB1ENR==78);
@@ -48,5 +50,29 @@ int main(void){
         assert(output_prepare(bit));
         assert(!output_fixture_write(24,true) && !owned && p->BSRR==(1u<<(16+pin[k])));
     }
+    memset(ports,0,sizeof ports);
+    latched_high=0;
+    engine_binding hw={.active_high=3,.inhibit_ok=permit};
+    hw.max_us[0]=hw.max_us[1]=100;
+    hw.min_off_us[0]=hw.min_off_us[1]=50;
+    assert(!engine_claim(NULL,1,0) && !engine_claim(&hw,1,0));
+    interlock=true;
+    assert(engine_claim(&hw,1,0));
+    assert(engine_edge(0,true,50,80) && engine_edge(1,true,60,90));
+    assert(engine_edge(0,false,130,0));
+    interlock=false;
+    assert(!engine_edge(1,false,150,0)&&!owned&&!engine_on);
+    assert(GPIOD->BSRR==(1u<<20));
+    interlock=true;
+    memset(ports,0,sizeof ports);
+    assert(engine_claim(&hw,1,0xfffffff0u));
+    assert(!engine_edge(1,true,0x30,101) && !owned);
+    memset(ports,0,sizeof ports);
+    assert(engine_claim(&hw,1,0));
+    assert(!engine_edge(0,true,49,10)&&!owned);
+    memset(ports,0,sizeof ports);
+    assert(engine_claim(&hw,1,0));
+    assert(engine_edge(1,true,60,99));
+    assert(!engine_edge(1,false,161,0)&&!owned);
     assert(!output_prepare(0) && !output_prepare(1u<<24));
 }
