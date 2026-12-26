@@ -12,11 +12,24 @@ static const output_pin pins[24]={
 #undef ROUTE
 };
 static uint32_t latched_high;
+// PB4 / LS8 (J102-19) shares the reset NJTRST function. Only release
+// the reset AF0 + pull-up configuration, never a configured peripheral.
+static inline void ls8_release_reset(bool debugging){
+    if(debugging || ((GPIOB->MODER>>8)&3u)!=2u ||
+       ((GPIOB->PUPDR>>8)&3u)!=1u || ((GPIOB->AFR[0]>>16)&15u))return;
+    GPIOB->BSRR=1u<<20;
+    GPIOB->PUPDR=(GPIOB->PUPDR&~(3u<<8))|(2u<<8);
+    GPIOB->MODER&=~(3u<<8); // passive input, no driver enabled
+}
 static void output_init(void){
     RCC->AHB1ENR|=RCC_AHB1ENR_GPIOBEN|RCC_AHB1ENR_GPIOCEN|
                    RCC_AHB1ENR_GPIODEN|RCC_AHB1ENR_GPIOGEN;
     (void)RCC->AHB1ENR;
-    // Leave reset pin modes intact, including PB4 debug ownership.
+#ifdef STM32F427xx
+    ls8_release_reset((CoreDebug->DHCSR&CoreDebug_DHCSR_C_DEBUGEN_Msk)!=0);
+#else
+    ls8_release_reset(false);
+#endif
 }
 static uint32_t output_sample(void){
     uint32_t levels=0;

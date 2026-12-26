@@ -521,6 +521,17 @@ static int access_request(uint8_t *b) {
         uint32_t mv=bench_voltage();
         for(unsigned j=0;j<4;j++)b[24+j]=mv>>(24-8*j);
         bench_pads(b+28);
+        // Keep the legacy interlocked voltage at offset 24.
+        extern unsigned bench_pg(void);
+        extern uint32_t bench_vbat(void);
+        memcpy(b+52,"PG01",4);
+        mv=bench_vbat();
+        for(unsigned j=0;j<4;j++)b[56+j]=mv>>(24-8*j);
+        b[60]=bench_pg();
+#ifdef STM32F427xx
+        extern unsigned bench_pg_owner(void);
+        b[61]=bench_pg_owner();
+#endif
         return 15;
     }
     if(!memcmp(b,"TNOUTGET",8)){

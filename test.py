@@ -14,7 +14,7 @@ def feed(data):
             replies.append(response.raw)
     return replies
 request=frame(b"TUNUINO?")
-body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,61])+b'TN01'+uid
+body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,62])+b'TN01'+uid
 expected=frame(body)
 for i in range(len(request)):
     bad=bytearray(request)
@@ -48,7 +48,7 @@ for i in range(len(stat)):
     bad=bytearray(stat)
     bad[i]^=1
     assert not feed(bad)
-assert inspect_board(BenchPort())==("0.1.61",uid.hex().upper(),(0,3,4))
+assert inspect_board(BenchPort())==("0.1.62",uid.hex().upper(),(0,3,4))
 assert feed(info+request)==[frame(b"TNINFO01"+bytes(6)+bytes([15])+bytes(5)+uid),expected]
 print("PASS: TNSTAT01 counters, damaged frames, UID and bench client")
 
@@ -847,6 +847,14 @@ report[1]|=1<<15
 report[22]=12500
 notes.schedule_sample(report,1001)
 assert output_check(CylinderPort(),uid.hex())[1]==12500
+for fault in range(5):
+    report[6]=fault
+    notes.schedule_sample(report,1001)
+    result,out=exchange(frame((b'TNIOCHK1'+uid).ljust(2056,bytes(1))))
+    assert out.raw[54:63]==b'PG01'+(12500).to_bytes(4,'big')+bytes([fault])
+    assert int.from_bytes(out.raw[26:30],'big')==(0 if fault else 12500)
+report[6]=0
+notes.schedule_sample(report,1001)
 report[2]|=1<<15
 busy.value=1
 assert output_check(CylinderPort(),uid.hex())[:2]==(1,0)

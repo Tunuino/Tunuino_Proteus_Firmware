@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include <string.h>
 #define GPIO_MODEL
-typedef struct {uint32_t MODER,OTYPER,IDR,BSRR;} GPIO_TypeDef;
+typedef struct {uint32_t MODER,OTYPER,IDR,BSRR,PUPDR,AFR[2];} GPIO_TypeDef;
 static GPIO_TypeDef ports[4];
 static struct {uint32_t AHB1ENR;} clocks;
 #define GPIOB (ports+0)
@@ -18,7 +18,17 @@ static struct {uint32_t AHB1ENR;} clocks;
 static bool interlock;
 static bool permit(void){return interlock;}
 int main(void){
+    GPIOB->MODER=0x280;
+    GPIOB->PUPDR=0x100;
+    ls8_release_reset(true);
+    assert(output_conflicts()==(1u<<14));
+    GPIOB->AFR[0]=1u<<16;
     output_init();
+    assert(GPIOB->MODER==0x280 && GPIOB->BSRR==0);
+    GPIOB->AFR[0]=0;
+    output_init();
+    assert(GPIOB->MODER==0x80 && GPIOB->PUPDR==0x200 && GPIOB->BSRR==(1u<<20));
+    assert(!output_conflicts());
     assert(clocks.AHB1ENR==78);
     const char *letters="BCDG";
     const char *bank="DDGDGCGCGCGGGGBGBGBGBGBG";

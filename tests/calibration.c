@@ -16,6 +16,16 @@ static void page(parser_t *p,unsigned n,uint8_t *out) {
 int main(void) {
     sensor_profile profiles[SENSOR_COUNT];
     memcpy(profiles,board_profiles,sizeof profiles);
+    for(unsigned fault=0;fault<4;fault++){
+        sensor_state t={0};
+        unsigned pc=(fault&1?0:1u<<15)|(fault&2?0:1u<<14);
+        input_frame pg={.valid=1u<<18,.levels=input_levels(pc,0)};
+        sensors_step(&t,&pg,profiles);
+        assert(t.report.supply==fault);
+        pg.valid=0;
+        sensors_step(&t,&pg,profiles);
+        assert(t.report.supply==4);
+    }
     sensor_state s={0};
     input_frame f={.ms=UINT32_MAX-9,.valid=0xfffff,.levels=768,.pressure=1000*4096};
     for(unsigned i=0;i<18;i++) f.raw[i]=2048;

@@ -76,3 +76,9 @@ to ADC slots in transmission order, 18 to GPIO, 19 to pressure. GPIO bits
 does not imply a connected or calibrated sensor. U9 uses address 0x5C and
 is checked every 100 ms. Samples expire after 300 ms. The ADC scan is
 paced at approximately 10 ms between scans, not suitable for pulse capture.
+
+### Proteus v0.7 bench diagnostics
+
+PG1 (PC15) and PG2 (PC14) are TLS115 power-good signals with 10 kΩ pull-ups to 3V3. LOW indicates a fault. J103 positions 9/21/32 and 10/22/33 carry the respective sensor supplies. PG is a digital status, not a 5 V measurement. LSE or a GPIO mode conflict invalidates the reading. TNIOOBS1 body bytes 52–55 carry PG01, 56–59 independent VBAT mV (big endian), 60 fault bits 0/1 or 4 unknown, 61 ownership bits 0 LSE / 1 GPIO. Bytes 24–27 remain zero on fault.
+
+LS8 is PB4 (NJTRST at reset), active-high driver input, low-side output J102/19. Firmware switches only the undebugged reset configuration to a passive pull-down input. This cannot guarantee levels before application startup. Verify reset and startup externally with loads disconnected.

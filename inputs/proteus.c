@@ -5,6 +5,11 @@
 static sensor_state sensors;
 const sensor_report *sensor_latest(void) { return &sensors.report; }
 
+// PC15/14 carry active-low PG faults. Do not silently disable an RTC clock.
+unsigned bench_pg_owner(void){
+    return ((RCC->BDCR&(RCC_BDCR_LSEON|RCC_BDCR_LSERDY))?1u:0u) |
+           ((GPIOC->MODER&0xf0000000u)?2u:0u);
+}
 static input_scan scan;
 static uint32_t started;
 static bool busy,settling=true;
@@ -49,6 +54,7 @@ void inputs_poll(uint32_t now) {
         input_push(&scan,good?sample:65535,now,input_levels(GPIOC->IDR,GPIOE->IDR));
         busy=false;
         if(!scan.next && baro_poll(now,&scan.latest.pressure)) scan.latest.valid|=1u<<19;
+        if(!scan.next && bench_pg_owner()) scan.latest.valid&=~(1u<<18);
         if(!scan.next) sensors_step(&sensors,&scan.latest,board_profiles);
         if(!good) {
             active->CR2=0;
