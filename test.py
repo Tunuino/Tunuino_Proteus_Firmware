@@ -14,7 +14,7 @@ def feed(data):
             replies.append(response.raw)
     return replies
 request=frame(b"TUNUINO?")
-body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,62])+b'TN01'+uid
+body=bytes([0])+b"TUNUINO"+bytes([1,1,1,0,7,0,1,63])+b'TN01'+uid
 expected=frame(body)
 for i in range(len(request)):
     bad=bytearray(request)
@@ -48,7 +48,7 @@ for i in range(len(stat)):
     bad=bytearray(stat)
     bad[i]^=1
     assert not feed(bad)
-assert inspect_board(BenchPort())==("0.1.62",uid.hex().upper(),(0,3,4))
+assert inspect_board(BenchPort())==("0.1.63",uid.hex().upper(),(0,3,4))
 assert feed(info+request)==[frame(b"TNINFO01"+bytes(6)+bytes([15])+bytes(5)+uid),expected]
 print("PASS: TNSTAT01 counters, damaged frames, UID and bench client")
 
@@ -430,6 +430,9 @@ for n in range(1,502):
     advance_clock(600000+n*1000)
     tooth(600000+n*1000,n)
 assert timer(2)["timer"]=="sync_lost" and not pins.value
+subprocess.run(["cc","-Wall","-Wextra","-Werror","tests/pg_clock.c","-o","test-pg-clock"],check=True)
+subprocess.run(["./test-pg-clock"],check=True)
+print("PASS: PG clock ownership, RTC, MCO, timeout and backup protection")
 subprocess.run(["cc","-Wall","-Wextra","-Werror","-fsanitize=undefined","-fno-sanitize-recover=all","tests/gpio.c","-o","test-gpio"],check=True)
 subprocess.run(["./test-gpio"],check=True)
 print("PASS: GPIO model 24 pins, startup, conflict, high latch, shutdown and diagnostic isolation")

@@ -1,4 +1,5 @@
 #include "stm32f4xx.h"
+#include "pg_clock.h"
 #include "acquisition.h"
 #include "baro.h"
 #include "calibration.h"
@@ -7,7 +8,7 @@ const sensor_report *sensor_latest(void) { return &sensors.report; }
 
 // PC15/14 carry active-low PG faults. Do not silently disable an RTC clock.
 unsigned bench_pg_owner(void){
-    return ((RCC->BDCR&(RCC_BDCR_LSEON|RCC_BDCR_LSERDY))?1u:0u) |
+    return ((RCC->BDCR&PG_LSE_MASK)?1u:0u) |
            ((GPIOC->MODER&0xf0000000u)?2u:0u);
 }
 static input_scan scan;
@@ -25,6 +26,7 @@ void inputs_init(uint32_t now) {
     (void)RCC->AHB1ENR;
     mode(GPIOA,0xffff,0xffff); // A0..7, leave USB untouched
     mode(GPIOB,15,15);
+    pg_release_unused_lse();
     mode(GPIOC,0xf0003fff,0xfff); // C0..5 analog, C6/C14/C15 input
     mode(GPIOE,(3u<<14)|(3u<<16)|(0x3ffu<<22),0);
     mode(GPIOF,0xf00,0xf00);

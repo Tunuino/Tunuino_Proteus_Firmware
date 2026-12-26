@@ -82,3 +82,7 @@ paced at approximately 10 ms between scans, not suitable for pulse capture.
 PG1 (PC15) and PG2 (PC14) are TLS115 power-good signals with 10 kΩ pull-ups to 3V3. LOW indicates a fault. J103 positions 9/21/32 and 10/22/33 carry the respective sensor supplies. PG is a digital status, not a 5 V measurement. LSE or a GPIO mode conflict invalidates the reading. TNIOOBS1 body bytes 52–55 carry PG01, 56–59 independent VBAT mV (big endian), 60 fault bits 0/1 or 4 unknown, 61 ownership bits 0 LSE / 1 GPIO. Bytes 24–27 remain zero on fault.
 
 LS8 is PB4 (NJTRST at reset), active-high driver input, low-side output J102/19. Firmware switches only the undebugged reset configuration to a passive pull-down input. This cannot guarantee levels before application startup. Verify reset and startup externally with loads disconnected.
+
+### Startup clock policy (0.1.63)
+
+KiCad [PSU](https://github.com/Tunuino/proteus/blob/383558bf7ca1c53ad8bbd8fdc9dd3a4187013c46/psu.kicad_sch) and [MCU](https://github.com/Tunuino/proteus/blob/383558bf7ca1c53ad8bbd8fdc9dd3a4187013c46/mcu.kicad_sch) connect U1004/5 pin 4 to PC15/14. The [rusEFI F4 defaults](https://github.com/rusefi/rusefi/blob/master/firmware/hw_layer/ports/stm32/stm32f4/cfg/mcuconf.h) attempt LSE with LSI fallback. Tunuino uses HSE/PLL and SysTick. At startup release unused LSE before reading PG. Preserve an enabled RTC using LSE and any MCO1 selection of LSE. Any remaining LSE ownership keeps PG unknown and the supply interlock active. Never infer 5 V from VBAT.
